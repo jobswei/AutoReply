@@ -18,6 +18,7 @@ from app.config import (
     AutomationConfig,
     ConfigurationError,
     ContextConfig,
+    DEFAULT_LLM_SYSTEM_PROMPT,
     LLMConfig,
     OCRConfig,
 )
@@ -1028,6 +1029,9 @@ system_prompt = "不要回复"
 
 
 class AutomationConfigTests(unittest.TestCase):
+    def test_period_removal_is_not_part_of_the_system_prompt(self) -> None:
+        self.assertNotIn("回复末尾不要加句号", DEFAULT_LLM_SYSTEM_PROMPT)
+
     def test_reads_reply_split_settings_from_environment(self) -> None:
         with patch.dict(
             "os.environ",
