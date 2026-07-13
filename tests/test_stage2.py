@@ -1374,13 +1374,36 @@ class WeChatUISenderTests(unittest.TestCase):
 
         command = run.call_args.args[0]
         script = command[2]
-        self.assertEqual(command[-3:], ["李天芯", "第一句", "第二句"])
+        self.assertEqual(
+            command[-4:],
+            [str(self.window.owner_pid), "李天芯", "第一句", "第二句"],
+        )
         self.assertIn("repeat with replyText in replyTexts", script)
+        self.assertIn(
+            "set targetWasFrontmost to frontmost of first application process whose unix id is targetPID",
+            script,
+        )
+        self.assertEqual(script.count("if not targetWasFrontmost then"), 1)
+        self.assertEqual(script.count("if switchedToTarget then"), 2)
         self.assertEqual(
             script.count("key code 13 using {command down, control down}"),
             1,
         )
-        self.assertEqual(script.count("key code 48 using command down"), 1)
+        self.assertEqual(script.count("key code 48 using command down"), 2)
+
+    def test_route_check_only_toggles_wechat_when_not_frontmost(self) -> None:
+        with patch("app.wechat.sender.subprocess.run") as run:
+            self.sender._run_route_sequence("李天芯", self.window)
+
+        command = run.call_args.args[0]
+        script = command[2]
+        self.assertEqual(command[-2:], [str(self.window.owner_pid), "李天芯"])
+        self.assertIn("if not targetWasFrontmost then", script)
+        self.assertEqual(script.count("if switchedToTarget then"), 2)
+        self.assertEqual(
+            script.count("key code 13 using {command down, control down}"),
+            1,
+        )
 
     def test_existing_native_draft_aborts_before_ui_input(self) -> None:
         with (

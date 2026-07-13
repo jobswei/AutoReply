@@ -262,13 +262,20 @@ class WeChatUISender:
         )
         script = f'''
 on run argv
-    set searchName to item 1 of argv
-    set replyTexts to items 2 thru -1 of argv
+    set targetPID to (item 1 of argv) as integer
+    set searchName to item 2 of argv
+    set replyTexts to items 3 thru -1 of argv
     set oldClipboard to the clipboard
+    set targetWasFrontmost to false
+    set switchedToTarget to false
     try
         tell application "System Events"
-            key code 13 using {{command down, control down}}
-            delay 0.8
+            set targetWasFrontmost to frontmost of first application process whose unix id is targetPID
+            if not targetWasFrontmost then
+                key code 13 using {{command down, control down}}
+                set switchedToTarget to true
+                delay 0.8
+            end if
         end tell
         set the clipboard to searchName
         tell application "System Events"
@@ -294,17 +301,32 @@ on run argv
             end tell
         end repeat
         set the clipboard to oldClipboard
-        tell application "System Events"
-            key code 48 using command down
-        end tell
+        if switchedToTarget then
+            tell application "System Events"
+                key code 48 using command down
+            end tell
+        end if
     on error errorMessage number errorNumber
         set the clipboard to oldClipboard
+        if switchedToTarget then
+            tell application "System Events"
+                key code 48 using command down
+            end tell
+        end if
         error errorMessage number errorNumber
     end try
 end run
 '''
         subprocess.run(
-            ["osascript", "-e", script, "--", send_name, *reply_texts],
+            [
+                "osascript",
+                "-e",
+                script,
+                "--",
+                str(window.owner_pid),
+                send_name,
+                *reply_texts,
+            ],
             check=True,
             capture_output=True,
             text=True,
@@ -315,12 +337,19 @@ end run
     def _run_route_sequence(send_name: str, window: WindowInfo) -> None:
         script = '''
 on run argv
-    set searchName to item 1 of argv
+    set targetPID to (item 1 of argv) as integer
+    set searchName to item 2 of argv
     set oldClipboard to the clipboard
+    set targetWasFrontmost to false
+    set switchedToTarget to false
     try
         tell application "System Events"
-            key code 13 using {command down, control down}
-            delay 0.8
+            set targetWasFrontmost to frontmost of first application process whose unix id is targetPID
+            if not targetWasFrontmost then
+                key code 13 using {command down, control down}
+                set switchedToTarget to true
+                delay 0.8
+            end if
         end tell
         set the clipboard to searchName
         tell application "System Events"
@@ -333,17 +362,31 @@ on run argv
             delay 0.8
         end tell
         set the clipboard to oldClipboard
-        tell application "System Events"
-            key code 48 using command down
-        end tell
+        if switchedToTarget then
+            tell application "System Events"
+                key code 48 using command down
+            end tell
+        end if
     on error errorMessage number errorNumber
         set the clipboard to oldClipboard
+        if switchedToTarget then
+            tell application "System Events"
+                key code 48 using command down
+            end tell
+        end if
         error errorMessage number errorNumber
     end try
 end run
 '''
         subprocess.run(
-            ["osascript", "-e", script, "--", send_name],
+            [
+                "osascript",
+                "-e",
+                script,
+                "--",
+                str(window.owner_pid),
+                send_name,
+            ],
             check=True,
             capture_output=True,
             text=True,
