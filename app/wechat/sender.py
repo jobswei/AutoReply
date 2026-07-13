@@ -44,6 +44,18 @@ class NativeSendRoute:
     message_relative: str
 
 
+def _select_live_message_database(storage: Path, keys: dict[str, str]) -> str:
+    candidates: list[tuple[int, str]] = []
+    for relative_path in keys:
+        match = re.fullmatch(r"message/message_(\d+)\.db", relative_path)
+        if match is None or not (storage / relative_path).is_file():
+            continue
+        candidates.append((int(match.group(1)), relative_path))
+    if not candidates:
+        raise WeChatSendError("No current native WeChat message database is available.")
+    return max(candidates)[1]
+
+
 class WeChatUISender:
     def __init__(
         self,
@@ -190,16 +202,7 @@ class WeChatUISender:
                 f"Expected exactly one native WeChat contact named {send_name!r}; "
                 f"found {len(matches)}."
             )
-        message_relative = next(
-            (
-                name
-                for name in sorted(keys)
-                if re.fullmatch(r"message/message_\d+\.db", name)
-            ),
-            None,
-        )
-        if message_relative is None:
-            raise WeChatSendError("No native WeChat message database key is available.")
+        message_relative = _select_live_message_database(storage, keys)
         return NativeSendRoute(
             username=next(iter(matches)),
             storage=storage,

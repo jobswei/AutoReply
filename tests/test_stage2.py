@@ -54,7 +54,12 @@ from app.wechat.unread import (
     detect_red_badge_centers,
     match_badges_to_titles,
 )
-from app.wechat.sender import WeChatSendError, WeChatSendResult, WeChatUISender
+from app.wechat.sender import (
+    WeChatSendError,
+    WeChatSendResult,
+    WeChatUISender,
+    _select_live_message_database,
+)
 from scripts.watch_notifications import (
     NotificationBatcher,
     WeChatHistoryMessageSource,
@@ -1266,6 +1271,41 @@ class WeChatUISenderTests(unittest.TestCase):
             role="assistant",
             content="好的",
         )
+
+    def test_selects_existing_message_shard_when_old_shard_was_rotated(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            storage = Path(directory)
+            current = storage / "message" / "message_1.db"
+            current.parent.mkdir()
+            current.touch()
+
+            selected = _select_live_message_database(
+                storage,
+                {
+                    "message/message_0.db": "0" * 64,
+                    "message/message_1.db": "1" * 64,
+                },
+            )
+
+        self.assertEqual(selected, "message/message_1.db")
+
+    def test_selects_highest_numbered_existing_message_shard(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            storage = Path(directory)
+            message_dir = storage / "message"
+            message_dir.mkdir()
+            (message_dir / "message_1.db").touch()
+            (message_dir / "message_2.db").touch()
+
+            selected = _select_live_message_database(
+                storage,
+                {
+                    "message/message_1.db": "1" * 64,
+                    "message/message_2.db": "2" * 64,
+                },
+            )
+
+        self.assertEqual(selected, "message/message_2.db")
 
     def test_sends_and_verifies_from_native_message_database(self) -> None:
         with (
