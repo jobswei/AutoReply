@@ -46,7 +46,7 @@ from app.sources.notifications import (  # noqa: E402
     NotificationMessage,
     NotificationSourceError,
 )
-from app.sources.wechat_direct import sync_profile_history  # noqa: E402
+from app.sources.wechat_direct import WeChatSyncResult, sync_profile_history  # noqa: E402
 from app.storage.dedup import DedupeStore  # noqa: E402
 from app.storage.conversation import (  # noqa: E402
     ConversationStore,
@@ -564,12 +564,15 @@ class WeChatHistoryMessageSource:
         profiles: ContactProfiles,
         store: ConversationStore,
         show_text: bool,
+        on_native_chat_id: Callable[[str, str], None] | None = None,
     ) -> None:
         self.profiles = tuple(profiles.whitelisted)
         self.store = store
         self.show_text = show_text
+        self.on_native_chat_id = on_native_chat_id
         self._seen_ids: dict[str, set[str]] = {}
         self._last_errors: dict[str, str] = {}
+        self._native_chat_ids: dict[str, str] = {}
 
     def initialize(self) -> dict[str, int]:
         initialized_counts: dict[str, int] = {}
@@ -585,6 +588,9 @@ class WeChatHistoryMessageSource:
                 "WeChat history source could not sync any whitelisted contact."
             )
         return initialized_counts
+
+    def native_chat_id(self, profile_name: str) -> str | None:
+        return self._native_chat_ids.get(profile_name)
 
     def latest_messages(self, limit: int) -> tuple[NotificationMessage, ...]:
         if limit <= 0:
@@ -620,7 +626,8 @@ class WeChatHistoryMessageSource:
 
     def _sync_profile(self, profile: ContactProfile) -> bool:
         try:
-            sync_profile_history(profile, self.store)
+            result = sync_profile_history(profile, self.store)
+            self._register_native_chat_id(profile, result)
         except Exception as exc:
             error = str(exc)
             if self._last_errors.get(profile.name) != error:
@@ -637,6 +644,17 @@ class WeChatHistoryMessageSource:
             )
             del self._last_errors[profile.name]
         return True
+
+    def _register_native_chat_id(
+        self,
+        profile: ContactProfile,
+        result: WeChatSyncResult,
+    ) -> None:
+        if self._native_chat_ids.get(profile.name) == result.username:
+            return
+        if self.on_native_chat_id is not None:
+            self.on_native_chat_id(profile.name, result.username)
+        self._native_chat_ids[profile.name] = result.username
 
 
 def _native_row_to_message(
@@ -808,6 +826,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 profiles=profiles,
                 store=conversation_store,
                 show_text=args.show_text,
+                on_native_chat_id=(
+                    send_guard.register_native_chat_id
+                    if send_guard is not None
+                    else None
+                ),
             )
             initialized_counts = history_source.initialize()
             replay_messages = history_source.latest_messages(args.replay_last)
@@ -817,9 +840,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"across {len(initialized_counts)} whitelisted contact(s)."
             )
             for profile in profiles.whitelisted:
+                native_chat_id = history_source.native_chat_id(profile.name)
+                displayed_native_chat_id = (
+                    displayed(native_chat_id, args.show_text)
+                    if native_chat_id is not None
+                    else "<unavailable>"
+                )
                 print(
                     f"  profile={displayed(profile.name, args.show_text)} "
-                    f"native_user_messages={initialized_counts.get(profile.name, 0)}"
+                    f"native_user_messages={initialized_counts.get(profile.name, 0)} "
+                    f"native_chat_id={displayed_native_chat_id}"
                 )
             batcher = NotificationBatcher(
                 reply_wait_seconds=reply_wait_seconds,

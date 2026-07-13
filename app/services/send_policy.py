@@ -25,6 +25,27 @@ class AutoSendGuard:
         self._monotonic = monotonic
         self._attempts: deque[float] = deque()
         self._last_attempt_by_chat: dict[str, float] = {}
+        self._native_chat_id_by_profile: dict[str, str] = {}
+        self._native_chat_id_owners: dict[str, str] = {}
+
+    def register_native_chat_id(self, profile_name: str, chat_id: str) -> None:
+        normalized_chat_id = normalize_contact_name(chat_id)
+        if not normalized_chat_id:
+            raise AutoSendGuardError(
+                f"native chat ID for {profile_name!r} must not be empty"
+            )
+        owner = self._native_chat_id_owners.get(normalized_chat_id)
+        if owner is not None and owner != profile_name:
+            raise AutoSendGuardError(
+                f"native chat ID is shared by {owner!r} and {profile_name!r}"
+            )
+
+        previous = self._native_chat_id_by_profile.get(profile_name)
+        if previous is not None and previous != normalized_chat_id:
+            if self._native_chat_id_owners.get(previous) == profile_name:
+                del self._native_chat_id_owners[previous]
+        self._native_chat_id_by_profile[profile_name] = normalized_chat_id
+        self._native_chat_id_owners[normalized_chat_id] = profile_name
 
     def validate_event(
         self,
@@ -44,9 +65,14 @@ class AutoSendGuard:
         normalized_aliases = {
             normalize_contact_name(alias) for alias in profile.aliases
         }
-        if not normalized_chat_id or normalized_chat_id not in normalized_aliases:
+        initialized_chat_id = self._native_chat_id_by_profile.get(profile.name)
+        if not normalized_chat_id or (
+            normalized_chat_id not in normalized_aliases
+            and normalized_chat_id != initialized_chat_id
+        ):
             raise AutoSendGuardError(
-                "notification chat_id is not an explicit alias for this contact"
+                "message chat_id is not an explicit alias or initialized "
+                "native ID for this contact"
             )
 
         current = now or datetime.now(timezone.utc)
@@ -88,4 +114,3 @@ class AutoSendGuard:
         cutoff = timestamp - 3600.0
         while self._attempts and self._attempts[0] <= cutoff:
             self._attempts.popleft()
-

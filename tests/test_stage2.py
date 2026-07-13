@@ -31,6 +31,7 @@ from app.services.reply_format import (
 from app.services.reply_service import build_context
 from app.services.send_policy import AutoSendGuard, AutoSendGuardError
 from app.sources.notifications import NotificationMessage, parse_notification_record
+from app.sources.wechat_direct import WeChatSyncResult
 from app.storage.conversation import (
     ConversationStore,
     NativeChatMessage,
@@ -55,6 +56,7 @@ from app.wechat.unread import (
 from app.wechat.sender import WeChatSendError, WeChatSendResult, WeChatUISender
 from scripts.watch_notifications import (
     NotificationBatcher,
+    WeChatHistoryMessageSource,
     configured_action,
     notification_fingerprint,
     process_message,
@@ -1051,6 +1053,46 @@ class AutomationConfigTests(unittest.TestCase):
                 AutomationConfig.from_env()
 
 
+class WeChatHistoryMessageSourceTests(unittest.TestCase):
+    def test_initialization_registers_resolved_native_chat_ids(self) -> None:
+        profiles = NotificationContextTests._profiles()
+        store = Mock()
+        store.native_user_message_ids.return_value = {"existing-message"}
+        store.native_user_messages.return_value = []
+        registered: list[tuple[str, str]] = []
+
+        def sync_result(profile, _store):
+            return WeChatSyncResult(
+                profile_name=profile.name,
+                username=f"wxid_{profile.name}",
+                scanned=1,
+                inserted=0,
+                matched=0,
+            )
+
+        source = WeChatHistoryMessageSource(
+            profiles=profiles,
+            store=store,
+            show_text=False,
+            on_native_chat_id=lambda profile_name, chat_id: registered.append(
+                (profile_name, chat_id)
+            ),
+        )
+        with patch(
+            "scripts.watch_notifications.sync_profile_history",
+            side_effect=sync_result,
+        ):
+            counts = source.initialize()
+            source.messages_after_sync()
+
+        self.assertEqual(counts, {"小李": 1, "小周": 1})
+        self.assertEqual(
+            registered,
+            [("小李", "wxid_小李"), ("小周", "wxid_小周")],
+        )
+        self.assertEqual(source.native_chat_id("小李"), "wxid_小李")
+
+
 class AutoSendGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.profiles = NotificationContextTests._profiles()
@@ -1092,6 +1134,21 @@ class AutoSendGuardTests(unittest.TestCase):
                 self._message(chat_id="wxid_not_configured"),
                 self.profile,
             )
+
+    def test_accepts_native_chat_id_registered_during_initialization(self) -> None:
+        message = self._message(chat_id="wxid_discovered_at_startup")
+
+        self.guard.register_native_chat_id(
+            self.profile.name,
+            "wxid_discovered_at_startup",
+        )
+        self.guard.validate_event(message, self.profile)
+
+    def test_rejects_native_chat_id_shared_by_two_profiles(self) -> None:
+        self.guard.register_native_chat_id("小李", "wxid_shared")
+
+        with self.assertRaisesRegex(AutoSendGuardError, "shared"):
+            self.guard.register_native_chat_id("小周", "wxid_shared")
 
     def test_rejects_old_notification_and_long_reply(self) -> None:
         with self.assertRaisesRegex(AutoSendGuardError, "too old"):
