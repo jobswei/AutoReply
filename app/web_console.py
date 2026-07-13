@@ -1371,10 +1371,41 @@ INDEX_HTML = r"""<!doctype html>
     }
     .contact-page {
       display: grid;
-      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(0, 1fr);
       height: calc(100vh - 112px);
       min-height: 0;
       overflow: hidden;
+    }
+    .contact-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+      min-width: 0;
+    }
+    .contact-picker {
+      display: grid;
+      grid-template-columns: auto minmax(180px, 320px);
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .contact-picker select {
+      min-width: 0;
+      font-weight: 600;
+    }
+    .contact-toolbar-meta {
+      min-width: 0;
+      margin-left: auto;
+      text-align: right;
+    }
+    .contact-toolbar-meta .muted {
+      max-width: min(42vw, 560px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .contact-detail-grid {
       display: grid;
@@ -1694,6 +1725,9 @@ INDEX_HTML = r"""<!doctype html>
       .tabs { grid-template-columns: 1fr; }
       .actions { justify-content: stretch; }
       .actions .button { flex: 1; }
+      .contact-toolbar { align-items: stretch; flex-wrap: wrap; }
+      .contact-picker { flex: 1; grid-template-columns: 1fr; }
+      .contact-toolbar-meta { display: none; }
     }
   </style>
 </head>
@@ -1816,7 +1850,11 @@ INDEX_HTML = r"""<!doctype html>
       $("main").classList.toggle("contact-mode", detailMode);
       $("#contactPage").hidden = !detailMode;
       if (detailMode) {
-        const signature = contactDetailSignature(state.contactDetail, state.data?.wechat_history);
+        const signature = contactDetailSignature(
+          state.contactDetail,
+          state.data?.wechat_history,
+          state.data?.contacts?.contacts
+        );
         const shouldRenderDetail = !state.detailRendered
           || state.detailContactName !== state.activeContactName
           || state.detailSignature !== signature;
@@ -1840,7 +1878,7 @@ INDEX_HTML = r"""<!doctype html>
       if (state.activeTab === "contacts" && (!state.dirty.contacts || !state.rendered.contacts)) renderContacts(data.contacts);
     }
 
-    function contactDetailSignature(detail, source) {
+    function contactDetailSignature(detail, source, contacts) {
       if (!detail) return "loading";
       const messages = (detail.messages || []).map(message => [
         message.id,
@@ -1868,6 +1906,7 @@ INDEX_HTML = r"""<!doctype html>
         database_path: detail.database_path || "",
         source_available: Boolean(source?.available),
         source_reason: source?.reason || "",
+        contact_names: (contacts || []).map(contact => contact.name || ""),
         messages,
         interactions
       });
@@ -1964,8 +2003,31 @@ INDEX_HTML = r"""<!doctype html>
 
     function renderContactPage(detail) {
       const root = $("#contactPage");
+      const selectedName = detail?.contact?.name || state.activeContactName || "";
+      const contacts = state.data?.contacts?.contacts || [];
+      const knownNames = new Set(contacts.map(contact => contact.name).filter(Boolean));
+      const options = [
+        ...contacts.map(contact => contact.name).filter(Boolean),
+        ...(selectedName && !knownNames.has(selectedName) ? [selectedName] : [])
+      ].map(name => `
+        <option value="${escapeHtml(name)}" ${name === selectedName ? "selected" : ""}>${escapeHtml(name)}</option>
+      `).join("");
+      const toolbar = databasePath => `
+        <div class="contact-toolbar">
+          <a class="button" href="/" title="返回控制台"><span>←</span><span>控制台</span></a>
+          <div class="contact-picker">
+            <label for="contactSwitcher">当前联系人</label>
+            <select id="contactSwitcher" ${options ? "" : "disabled"}>${options}</select>
+          </div>
+          <div class="contact-toolbar-meta">
+            <div class="panel-title">联系人详情</div>
+            <div class="muted" title="${escapeHtml(databasePath || "")}">${escapeHtml(databasePath || "正在读取历史记录")}</div>
+          </div>
+        </div>
+      `;
       if (!detail) {
-        root.innerHTML = `<div class="panel-head"><div class="panel-title">联系人详情</div><a class="button" href="/"><span>←</span><span>返回</span></a></div><div class="empty-state">正在读取联系人历史。</div>`;
+        root.innerHTML = `${toolbar("")}<div class="empty-state">正在读取联系人历史。</div>`;
+        bindContactSwitcher();
         return;
       }
       const contact = detail.contact || {};
@@ -1978,13 +2040,7 @@ INDEX_HTML = r"""<!doctype html>
         ? "实际回复自动获取：可用 · watcher 会在生成回复前同步，也可以手动立即同步。"
         : "实际回复自动获取：不可用 · 当前只能读取通知中心里的对方新消息；微信聊天库不可直接读取，所以你手动在微信里发出的回复不会自动记录。";
       root.innerHTML = `
-        <div class="panel-head">
-          <div>
-            <div class="panel-title">${escapeHtml(contact.name || state.activeContactName || "联系人")}</div>
-            <div class="muted">${escapeHtml(detail.database_path || "")}</div>
-          </div>
-          <a class="button" href="/"><span>←</span><span>返回控制台</span></a>
-        </div>
+        ${toolbar(detail.database_path)}
         <div class="source-status ${source.available ? "ok" : "bad"}">
           微信历史源：${source.available ? "可读" : "不可直接读取"} · ${escapeHtml(source.reason || "")}
           <br>
@@ -2015,10 +2071,19 @@ INDEX_HTML = r"""<!doctype html>
           </section>
         </div>
       `;
+      bindContactSwitcher();
       $("#syncWechatBtn")?.addEventListener("click", () => syncWechatHistory());
       $("#replanBtn")?.addEventListener("click", () => replanReply());
       renderContactMessages(messages, source);
       renderLlmInteractions(interactions, contact);
+    }
+
+    function bindContactSwitcher() {
+      $("#contactSwitcher")?.addEventListener("change", event => {
+        const contactName = event.currentTarget.value;
+        if (!contactName || contactName === state.activeContactName) return;
+        window.location.assign(`/contacts/${encodeURIComponent(contactName)}`);
+      });
     }
 
     function renderContactMessages(messages, source = {}) {

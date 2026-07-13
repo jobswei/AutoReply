@@ -27,6 +27,18 @@ class WebConsoleScrollTests(unittest.TestCase):
         self.assertIn("pane?.atBottom ? element.scrollHeight", INDEX_HTML)
 
 
+class WebConsoleContactNavigationTests(unittest.TestCase):
+    def test_contact_detail_has_direct_contact_switcher(self) -> None:
+        self.assertIn('class="contact-toolbar"', INDEX_HTML)
+        self.assertIn('id="contactSwitcher"', INDEX_HTML)
+        self.assertIn("state.data?.contacts?.contacts", INDEX_HTML)
+        self.assertIn("bindContactSwitcher", INDEX_HTML)
+        self.assertIn(
+            "window.location.assign(`/contacts/${encodeURIComponent(contactName)}`)",
+            INDEX_HTML,
+        )
+
+
 class WebConsoleReplyHistoryTests(unittest.TestCase):
     def test_actual_reply_is_read_only(self) -> None:
         self.assertIn('class="actual-reply"', INDEX_HTML)
