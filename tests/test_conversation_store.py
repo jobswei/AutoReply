@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,52 @@ from app.web_console import load_contact_detail, save_contacts_payload
 
 
 class ConversationStoreTests(unittest.TestCase):
+    def test_migrates_existing_message_table_for_voice_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "auto_reply.db"
+            connection = sqlite3.connect(path)
+            connection.execute(
+                """
+                CREATE TABLE contact_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    profile_name TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    chat_title TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    delivered_at TEXT,
+                    interaction_id INTEGER,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    draft_content TEXT,
+                    actual_content TEXT,
+                    actual_updated_at TEXT,
+                    native_message_id TEXT,
+                    native_created_at TEXT,
+                    sender_username TEXT
+                )
+                """
+            )
+            connection.commit()
+            connection.close()
+
+            with ConversationStore(path) as store:
+                columns = {
+                    str(row["name"])
+                    for row in store.connection.execute(
+                        "PRAGMA table_info(contact_messages)"
+                    )
+                }
+
+        self.assertTrue(
+            {
+                "message_type",
+                "transcription_status",
+                "transcript_source",
+                "voice_duration_ms",
+            }.issubset(columns)
+        )
+
     def test_records_messages_and_llm_payload_per_contact(self) -> None:
         payload = {
             "model": "test-model",
@@ -277,6 +324,57 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual(ids, {"message:user"})
         self.assertEqual([row["native_message_id"] for row in rows], ["message:user"])
         self.assertEqual(rows[0]["content"], "对方的新问题")
+
+    def test_pending_voice_becomes_actionable_after_transcription(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "auto_reply.db"
+            with ConversationStore(path) as store:
+                pending = NativeChatMessage(
+                    "user",
+                    "",
+                    "message:voice",
+                    "2026-07-12T10:00:00+00:00",
+                    "wxid_alice",
+                    message_type="voice",
+                    transcription_status="pending",
+                    voice_duration_ms=1800,
+                )
+                store.sync_native_messages(
+                    profile_name="小李",
+                    chat_id="wxid_alice",
+                    chat_title="小李",
+                    messages=(pending,),
+                )
+                self.assertEqual(
+                    store.native_user_message_ids("小李"),
+                    {"message:voice"},
+                )
+                self.assertEqual(store.native_user_messages("小李"), [])
+
+                completed = NativeChatMessage(
+                    "user",
+                    "识别后的内容",
+                    "message:voice",
+                    "2026-07-12T10:00:00+00:00",
+                    "wxid_alice",
+                    message_type="voice",
+                    transcription_status="completed",
+                    transcript_source="macos-speech",
+                    voice_duration_ms=1800,
+                )
+                store.sync_native_messages(
+                    profile_name="小李",
+                    chat_id="wxid_alice",
+                    chat_title="小李",
+                    messages=(completed,),
+                )
+                rows = store.native_user_messages("小李")
+                context = store.recent_context_messages("小李", 10)
+
+        self.assertEqual(rows[0]["content"], "识别后的内容")
+        self.assertEqual(rows[0]["message_type"], "voice")
+        self.assertEqual(rows[0]["transcript_source"], "macos-speech")
+        self.assertEqual(context[0].content, "[语音消息转文字] 识别后的内容")
 
     def test_native_sync_does_not_match_reply_before_draft_generation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

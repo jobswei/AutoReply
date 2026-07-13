@@ -131,6 +131,54 @@ class ContextConfig:
 
 
 @dataclass(frozen=True)
+class VoiceTranscriptionConfig:
+    enabled: bool = True
+    locale: str = "zh_CN"
+    timeout_seconds: float = 30.0
+    max_age_seconds: float = 300.0
+    retry_delay_seconds: float = 60.0
+    require_on_device: bool = True
+
+    @classmethod
+    def from_env(cls) -> "VoiceTranscriptionConfig":
+        load_dotenv()
+        locale = os.getenv("VOICE_TRANSCRIPTION_LOCALE", "zh_CN").strip()
+        timeout_seconds = float(
+            os.getenv("VOICE_TRANSCRIPTION_TIMEOUT_SECONDS", "30")
+        )
+        max_age_seconds = float(
+            os.getenv("VOICE_TRANSCRIPTION_MAX_AGE_SECONDS", "300")
+        )
+        retry_delay_seconds = float(
+            os.getenv("VOICE_TRANSCRIPTION_RETRY_DELAY_SECONDS", "60")
+        )
+        if not locale:
+            raise ConfigurationError("VOICE_TRANSCRIPTION_LOCALE must not be empty.")
+        if timeout_seconds <= 0:
+            raise ConfigurationError(
+                "VOICE_TRANSCRIPTION_TIMEOUT_SECONDS must be positive."
+            )
+        if max_age_seconds < 0:
+            raise ConfigurationError(
+                "VOICE_TRANSCRIPTION_MAX_AGE_SECONDS must not be negative."
+            )
+        if retry_delay_seconds < 0:
+            raise ConfigurationError(
+                "VOICE_TRANSCRIPTION_RETRY_DELAY_SECONDS must not be negative."
+            )
+        return cls(
+            enabled=_env_bool("VOICE_TRANSCRIPTION_ENABLED", True),
+            locale=locale,
+            timeout_seconds=timeout_seconds,
+            max_age_seconds=max_age_seconds,
+            retry_delay_seconds=retry_delay_seconds,
+            require_on_device=_env_bool(
+                "VOICE_TRANSCRIPTION_REQUIRE_ON_DEVICE", True
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class AutomationConfig:
     auto_send_enabled: bool = False
     send_key: str = "enter"

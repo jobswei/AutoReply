@@ -9,19 +9,35 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
+from typing import Protocol
 
 import zstandard
 
 from app.contacts import ContactProfile, normalize_contact_name
+from app.config import VoiceTranscriptionConfig
 from app.storage.conversation import ConversationStore, NativeChatMessage
+from app.wechat.voice import (
+    MacOSSpeechTranscriber,
+    VoiceTranscriptionError,
+    extract_wechat_voice_transcript,
+)
 
 
 _SUCCESSFUL_DECRYPT_SIGNATURES: dict[str, tuple[int, int]] = {}
 _FAILED_DECRYPT_SIGNATURES: dict[str, tuple[int, int]] = {}
 _MISSING_SOURCE_CACHE_PATHS: set[str] = set()
+_REPORTED_MEDIA_ERRORS: set[str] = set()
+_REPORTED_VOICE_TRANSCRIPTION_ERRORS: set[str] = set()
+
+
+class VoiceTranscriber(Protocol):
+    def transcribe_silk(self, voice_data: bytes) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -174,6 +190,8 @@ def sync_profile_history(
     *,
     key_path: Path | None = None,
     decrypted_root: Path | None = None,
+    voice_config: VoiceTranscriptionConfig | None = None,
+    voice_transcriber: VoiceTranscriber | None = None,
 ) -> WeChatSyncResult:
     keys = _load_keys(key_path or default_key_path())
     db_storage = discover_db_storage()
@@ -188,6 +206,24 @@ def sync_profile_history(
     message_paths = sorted(
         name for name in keys if re.fullmatch(r"message/message_\d+\.db", name)
     )
+    resolved_voice_config = voice_config or VoiceTranscriptionConfig.from_env()
+    media_paths: list[Path] = []
+    if resolved_voice_config.enabled:
+        for name in sorted(keys):
+            if not re.fullmatch(r"message/media_\d+\.db", name):
+                continue
+            try:
+                media_paths.append(
+                    _decrypt_database(db_storage, output_root, name, keys)
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                detail = f"{name}: {exc}"
+                if detail not in _REPORTED_MEDIA_ERRORS:
+                    print(f"微信语音媒体库暂不可用，继续同步文本消息：{detail}")
+                    _REPORTED_MEDIA_ERRORS.add(detail)
+    resolved_voice_transcriber = voice_transcriber
+    if resolved_voice_transcriber is None and resolved_voice_config.enabled:
+        resolved_voice_transcriber = _default_voice_transcriber(resolved_voice_config)
     native_messages: list[NativeChatMessage] = []
     for relative_path in message_paths:
         message_db = _decrypt_database(
@@ -197,7 +233,14 @@ def sync_profile_history(
             keys,
         )
         native_messages.extend(
-            _read_contact_messages(message_db, relative_path, username)
+            _read_contact_messages(
+                message_db,
+                relative_path,
+                username,
+                media_databases=tuple(media_paths),
+                voice_config=resolved_voice_config,
+                voice_transcriber=resolved_voice_transcriber,
+            )
         )
     native_messages.sort(key=lambda item: (item.created_at, item.native_message_id))
     inserted, matched = store.sync_native_messages(
@@ -444,6 +487,10 @@ def _read_contact_messages(
     message_db: Path,
     relative_path: str,
     username: str,
+    *,
+    media_databases: tuple[Path, ...] = (),
+    voice_config: VoiceTranscriptionConfig | None = None,
+    voice_transcriber: VoiceTranscriber | None = None,
 ) -> list[NativeChatMessage]:
     table = f"Msg_{hashlib.md5(username.encode('utf-8')).hexdigest()}"
     connection = sqlite3.connect(f"file:{message_db}?mode=ro", uri=True)
@@ -461,11 +508,20 @@ def _read_contact_messages(
         if contact_row is None:
             return []
         contact_sender_id = int(contact_row[0])
+        columns = {
+            str(row[1])
+            for row in connection.execute(f"PRAGMA table_info([{table}])")
+        }
+        server_id_column = "server_id" if "server_id" in columns else "0"
+        packed_info_column = (
+            "packed_info_data" if "packed_info_data" in columns else "NULL"
+        )
         rows = connection.execute(
             f"""
-            SELECT local_id, real_sender_id, create_time, message_content
+            SELECT local_id, {server_id_column}, real_sender_id, create_time,
+                   local_type, message_content, {packed_info_column}
             FROM [{table}]
-            WHERE local_type = 1
+            WHERE local_type IN (1, 34)
             ORDER BY create_time ASC, local_id ASC
             """
         ).fetchall()
@@ -473,10 +529,61 @@ def _read_contact_messages(
         connection.close()
 
     messages: list[NativeChatMessage] = []
-    for local_id, sender_id, create_time, raw_content in rows:
-        content = _decode_text_content(raw_content)
-        if not content:
-            continue
+    resolved_voice_config = voice_config or VoiceTranscriptionConfig(enabled=False)
+    for (
+        local_id,
+        server_id,
+        sender_id,
+        create_time,
+        local_type,
+        raw_content,
+        packed_info,
+    ) in rows:
+        message_type = "text"
+        transcription_status = "not-applicable"
+        transcript_source: str | None = None
+        voice_duration_ms: int | None = None
+        if int(local_type) == 1:
+            content = _decode_text_content(raw_content)
+            if not content:
+                continue
+        else:
+            message_type = "voice"
+            voice_duration_ms = _voice_duration_ms(raw_content)
+            content = extract_wechat_voice_transcript(packed_info)
+            if content:
+                transcription_status = "completed"
+                transcript_source = "wechat"
+            elif (
+                resolved_voice_config.enabled
+                and voice_transcriber is not None
+                and _voice_is_recent(
+                    int(create_time), resolved_voice_config.max_age_seconds
+                )
+            ):
+                voice_data = _read_voice_data(
+                    media_databases,
+                    username=username,
+                    local_id=int(local_id),
+                    server_id=int(server_id or 0),
+                    create_time=int(create_time),
+                )
+                if voice_data:
+                    try:
+                        content = voice_transcriber.transcribe_silk(voice_data)
+                    except VoiceTranscriptionError as exc:
+                        transcription_status = "failed"
+                        detail = str(exc)
+                        if detail not in _REPORTED_VOICE_TRANSCRIPTION_ERRORS:
+                            print(f"微信语音转写暂不可用：{detail}")
+                            _REPORTED_VOICE_TRANSCRIPTION_ERRORS.add(detail)
+                    else:
+                        transcription_status = "completed"
+                        transcript_source = "macos-speech"
+                else:
+                    transcription_status = "pending"
+            else:
+                transcription_status = "pending"
         messages.append(
             NativeChatMessage(
                 role="user" if int(sender_id) == contact_sender_id else "assistant",
@@ -486,9 +593,89 @@ def _read_contact_messages(
                     int(create_time), timezone.utc
                 ).isoformat(),
                 sender_username=username if int(sender_id) == contact_sender_id else "self",
+                message_type=message_type,
+                transcription_status=transcription_status,
+                transcript_source=transcript_source,
+                voice_duration_ms=voice_duration_ms,
             )
         )
     return messages
+
+
+@lru_cache(maxsize=4)
+def _default_voice_transcriber(
+    config: VoiceTranscriptionConfig,
+) -> MacOSSpeechTranscriber:
+    return MacOSSpeechTranscriber(config)
+
+
+def _voice_is_recent(create_time: int, max_age_seconds: float) -> bool:
+    if max_age_seconds <= 0:
+        return False
+    age_seconds = time.time() - create_time
+    return -60 <= age_seconds <= max_age_seconds
+
+
+def _voice_duration_ms(raw_content: object) -> int | None:
+    content = _decode_text_content(raw_content)
+    if not content.startswith("<"):
+        return None
+    try:
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError:
+        return None
+    voice = root.find("voicemsg")
+    if voice is None:
+        return None
+    try:
+        duration = int(voice.attrib.get("voicelength", ""))
+    except ValueError:
+        return None
+    return duration if duration >= 0 else None
+
+
+def _read_voice_data(
+    media_databases: tuple[Path, ...],
+    *,
+    username: str,
+    local_id: int,
+    server_id: int,
+    create_time: int,
+) -> bytes:
+    for media_database in media_databases:
+        connection = sqlite3.connect(
+            f"file:{media_database}?mode=ro", uri=True
+        )
+        try:
+            exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='VoiceInfo'"
+            ).fetchone()
+            if exists is None:
+                continue
+            contact = connection.execute(
+                "SELECT rowid FROM Name2Id WHERE user_name = ?", (username,)
+            ).fetchone()
+            if contact is None:
+                continue
+            rows = connection.execute(
+                """
+                SELECT voice_data
+                FROM VoiceInfo
+                WHERE chat_name_id = ?
+                  AND (
+                      (local_id = ? AND create_time = ?)
+                      OR (? != 0 AND svr_id = ?)
+                  )
+                ORDER BY CAST(data_index AS INTEGER), data_index
+                """,
+                (int(contact[0]), local_id, create_time, server_id, server_id),
+            ).fetchall()
+        finally:
+            connection.close()
+        data = b"".join(bytes(row[0]) for row in rows if row[0])
+        if data:
+            return data
+    return b""
 
 
 def _decode_text_content(value: object) -> str:

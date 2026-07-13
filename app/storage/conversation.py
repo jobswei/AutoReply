@@ -11,6 +11,8 @@ from app.llm.client import ChatMessage
 
 
 MessageRole = Literal["user", "assistant"]
+MessageType = Literal["text", "voice"]
+TranscriptionStatus = Literal["not-applicable", "pending", "failed", "completed"]
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,10 @@ class NativeChatMessage:
     native_message_id: str
     created_at: str
     sender_username: str
+    message_type: MessageType = "text"
+    transcription_status: TranscriptionStatus = "not-applicable"
+    transcript_source: str | None = None
+    voice_duration_ms: int | None = None
 
 
 class ConversationStore:
@@ -173,6 +179,8 @@ class ConversationStore:
                        draft_content, actual_content, actual_updated_at, source,
                        delivered_at, interaction_id, created_at,
                        native_message_id, native_created_at, sender_username,
+                       message_type, transcription_status, transcript_source,
+                       voice_duration_ms,
                        COALESCE(
                            julianday(native_created_at),
                            julianday(delivered_at),
@@ -208,6 +216,8 @@ class ConversationStore:
             SELECT id, profile_name, chat_id, chat_title, role, content,
                    source, delivered_at, interaction_id, created_at,
                    native_message_id, native_created_at, sender_username,
+                   message_type, transcription_status, transcript_source,
+                   voice_duration_ms,
                    COALESCE(
                        julianday(native_created_at),
                        julianday(delivered_at),
@@ -217,6 +227,7 @@ class ConversationStore:
             WHERE profile_name = ?
               AND role = 'user'
               AND native_message_id IS NOT NULL
+              AND (message_type != 'voice' OR transcription_status = 'completed')
             ORDER BY sort_time ASC, id ASC
             """,
             (profile_name,),
@@ -234,16 +245,70 @@ class ConversationStore:
         inserted = 0
         matched = 0
         for message in messages:
-            exists = self.connection.execute(
+            existing = self.connection.execute(
                 """
-                SELECT 1 FROM contact_messages
+                SELECT id, transcription_status FROM contact_messages
                 WHERE profile_name = ? AND native_message_id = ?
                 """,
                 (profile_name, message.native_message_id),
             ).fetchone()
-            if exists is not None:
+            if existing is not None:
+                if (
+                    message.message_type == "voice"
+                    and message.transcription_status == "completed"
+                    and existing["transcription_status"] != "completed"
+                ):
+                    self.connection.execute(
+                        """
+                        UPDATE contact_messages
+                        SET content = ?,
+                            transcription_status = 'completed',
+                            transcript_source = ?,
+                            voice_duration_ms = ?,
+                            native_created_at = ?,
+                            sender_username = ?,
+                            chat_id = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            message.content,
+                            message.transcript_source,
+                            message.voice_duration_ms,
+                            message.created_at,
+                            message.sender_username,
+                            chat_id,
+                            existing["id"],
+                        ),
+                    )
+                elif (
+                    message.message_type == "voice"
+                    and existing["transcription_status"] != "completed"
+                ):
+                    self.connection.execute(
+                        """
+                        UPDATE contact_messages
+                        SET transcription_status = ?,
+                            voice_duration_ms = COALESCE(?, voice_duration_ms),
+                            native_created_at = ?,
+                            sender_username = ?,
+                            chat_id = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            message.transcription_status,
+                            message.voice_duration_ms,
+                            message.created_at,
+                            message.sender_username,
+                            chat_id,
+                            existing["id"],
+                        ),
+                    )
                 continue
-            candidate_id = self._native_match_candidate(profile_name, message)
+            candidate_id = (
+                self._native_match_candidate(profile_name, message)
+                if message.message_type == "text"
+                else None
+            )
             if candidate_id is not None:
                 if message.role == "assistant":
                     self.connection.execute(
@@ -291,9 +356,11 @@ class ConversationStore:
                 INSERT INTO contact_messages (
                     profile_name, chat_id, chat_title, role, content,
                     draft_content, actual_content, source, delivered_at,
-                    native_message_id, native_created_at, sender_username
+                    native_message_id, native_created_at, sender_username,
+                    message_type, transcription_status, transcript_source,
+                    voice_duration_ms
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'wechat-native', ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'wechat-native', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     profile_name,
@@ -307,6 +374,10 @@ class ConversationStore:
                     message.native_message_id,
                     message.created_at,
                     message.sender_username,
+                    message.message_type,
+                    message.transcription_status,
+                    message.transcript_source,
+                    message.voice_duration_ms,
                 ),
             )
             inserted += 1
@@ -398,6 +469,7 @@ class ConversationStore:
             SELECT *
             FROM (
                 SELECT id, role, content, draft_content, actual_content, source,
+                       message_type, transcription_status,
                        COALESCE(
                            julianday(native_created_at),
                            julianday(delivered_at),
@@ -405,6 +477,10 @@ class ConversationStore:
                        ) AS sort_time
                 FROM contact_messages
                 WHERE profile_name = ?
+                  AND (
+                      message_type != 'voice'
+                      OR transcription_status = 'completed'
+                  )
                 ORDER BY sort_time DESC, id DESC
                 LIMIT ?
             )
@@ -416,7 +492,17 @@ class ConversationStore:
         has_native_history = self._has_native_history(profile_name)
         for row in rows:
             if row["role"] == "user":
-                messages.append(ChatMessage("user", row["content"]))
+                if (
+                    row["message_type"] == "voice"
+                    and row["transcription_status"] != "completed"
+                ):
+                    continue
+                content = str(row["content"] or "")
+                if not content:
+                    continue
+                if row["message_type"] == "voice":
+                    content = f"[语音消息转文字] {content}"
+                messages.append(ChatMessage("user", content))
             elif row["role"] == "assistant":
                 if has_native_history and row["source"] != "wechat-native":
                     continue
@@ -426,6 +512,10 @@ class ConversationStore:
                     or row["content"]
                 )
                 if assistant_content:
+                    if row["message_type"] == "voice":
+                        assistant_content = (
+                            f"[我发送的语音消息转文字] {assistant_content}"
+                        )
                     messages.append(ChatMessage("assistant", assistant_content))
         return tuple(messages)
 
@@ -485,6 +575,10 @@ class ConversationStore:
                 native_message_id TEXT,
                 native_created_at TEXT,
                 sender_username TEXT,
+                message_type TEXT NOT NULL DEFAULT 'text',
+                transcription_status TEXT NOT NULL DEFAULT 'not-applicable',
+                transcript_source TEXT,
+                voice_duration_ms INTEGER,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
             """
@@ -539,6 +633,10 @@ class ConversationStore:
             "native_message_id": "ALTER TABLE contact_messages ADD COLUMN native_message_id TEXT",
             "native_created_at": "ALTER TABLE contact_messages ADD COLUMN native_created_at TEXT",
             "sender_username": "ALTER TABLE contact_messages ADD COLUMN sender_username TEXT",
+            "message_type": "ALTER TABLE contact_messages ADD COLUMN message_type TEXT NOT NULL DEFAULT 'text'",
+            "transcription_status": "ALTER TABLE contact_messages ADD COLUMN transcription_status TEXT NOT NULL DEFAULT 'not-applicable'",
+            "transcript_source": "ALTER TABLE contact_messages ADD COLUMN transcript_source TEXT",
+            "voice_duration_ms": "ALTER TABLE contact_messages ADD COLUMN voice_duration_ms INTEGER",
         }
         for column, statement in migrations.items():
             if column not in columns:

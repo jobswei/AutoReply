@@ -239,6 +239,13 @@ native WeChat history, so manually sent outgoing messages and incoming messages
 share the same timeline. Set `WATCH_MESSAGE_SOURCE=notification` to keep using
 macOS Notification Center rows as the trigger source.
 
+The native history source also supports voice messages. It reuses a transcript
+already stored by WeChat when available; otherwise it reads SILK audio from
+`message/media_*.db`, decodes it locally, and asks macOS Speech to recognize
+recent messages. The first recognition may prompt for Speech Recognition
+permission for Codex, Terminal, or iTerm—whichever launches Python. Pending or
+failed voice transcription never triggers a blind reply.
+
 When using the Notification Center source, run from a terminal application with
 Full Disk Access. First export schema metadata only:
 
@@ -292,6 +299,13 @@ Source and batching are controlled in `.env`:
 
 ```dotenv
 WATCH_MESSAGE_SOURCE=wechat-history
+VOICE_TRANSCRIPTION_ENABLED=true
+VOICE_TRANSCRIPTION_LOCALE=zh_CN
+# Only invoke macOS Speech for voice messages received in the last 5 minutes.
+# Use 0 to consume only transcripts already stored by WeChat.
+VOICE_TRANSCRIPTION_MAX_AGE_SECONDS=300
+# Keep audio on-device; set false only if system/network recognition is allowed.
+VOICE_TRANSCRIPTION_REQUIRE_ON_DEVICE=true
 AUTO_SEND_ENABLED=false
 # Keep at most this many historical incoming previews per whitelisted chat.
 # Used only by the Notification Center source.

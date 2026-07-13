@@ -21,6 +21,7 @@ from app.config import (
     DEFAULT_LLM_SYSTEM_PROMPT,
     LLMConfig,
     OCRConfig,
+    VoiceTranscriptionConfig,
 )
 from app.contacts import ContactConfigError, ContactProfiles
 from app.llm.client import ChatMessage, LLMError, OpenAICompatibleClient
@@ -1128,6 +1129,36 @@ class AutomationConfigTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ConfigurationError, "must not be empty"):
                 AutomationConfig.from_env()
+
+
+class VoiceTranscriptionConfigTests(unittest.TestCase):
+    def test_loads_voice_settings_from_environment(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "VOICE_TRANSCRIPTION_ENABLED": "true",
+                "VOICE_TRANSCRIPTION_LOCALE": "zh_CN",
+                "VOICE_TRANSCRIPTION_TIMEOUT_SECONDS": "12",
+                "VOICE_TRANSCRIPTION_MAX_AGE_SECONDS": "90",
+                "VOICE_TRANSCRIPTION_RETRY_DELAY_SECONDS": "15",
+                "VOICE_TRANSCRIPTION_REQUIRE_ON_DEVICE": "false",
+            },
+        ):
+            config = VoiceTranscriptionConfig.from_env()
+
+        self.assertTrue(config.enabled)
+        self.assertEqual(config.timeout_seconds, 12)
+        self.assertEqual(config.max_age_seconds, 90)
+        self.assertEqual(config.retry_delay_seconds, 15)
+        self.assertFalse(config.require_on_device)
+
+    def test_rejects_negative_voice_age(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {"VOICE_TRANSCRIPTION_MAX_AGE_SECONDS": "-1"},
+        ):
+            with self.assertRaisesRegex(ConfigurationError, "must not be negative"):
+                VoiceTranscriptionConfig.from_env()
 
 
 class WeChatHistoryMessageSourceTests(unittest.TestCase):

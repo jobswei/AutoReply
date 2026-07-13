@@ -2130,6 +2130,24 @@ INDEX_HTML = r"""<!doctype html>
         return;
       }
       list.innerHTML = messages.map(message => {
+        if (message.message_type === "voice") {
+          const statusText = message.transcription_status === "completed"
+            ? `已转写${message.transcript_source ? " · " + message.transcript_source : ""}`
+            : message.transcription_status === "failed"
+              ? "转写失败，将按重试间隔再次尝试"
+              : "等待语音数据或转写";
+          const durationText = message.voice_duration_ms != null
+            ? ` · ${(Number(message.voice_duration_ms) / 1000).toFixed(1)} 秒`
+            : "";
+          const roleText = message.role === "assistant" ? "我的语音" : "对方语音";
+          const bubbleClass = message.role === "assistant" ? "assistant" : "user";
+          return `
+            <article class="bubble ${bubbleClass}">
+              <div class="bubble-meta">${roleText}${durationText} · ${escapeHtml(message.native_created_at || message.delivered_at || message.created_at || "")} · ${escapeHtml(statusText)}</div>
+              <div class="bubble-text">${escapeHtml(message.content || "（尚无转写文字）")}</div>
+            </article>
+          `;
+        }
         if (message.role !== "assistant") {
           return `
             <article class="bubble user">
