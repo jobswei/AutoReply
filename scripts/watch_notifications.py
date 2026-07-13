@@ -36,9 +36,7 @@ from app.services.notification_context import (  # noqa: E402
     initialize_notification_histories,
     resolve_notification_profile,
 )
-from app.services.reply_format import (  # noqa: E402
-    prepare_reply_messages_for_send,
-)
+from app.services.reply_format import prepare_reply_messages_for_send  # noqa: E402
 from app.services.send_policy import (  # noqa: E402
     AutoSendGuard,
     AutoSendGuardError,
@@ -461,7 +459,11 @@ def process_message_batch(
         send_guard.validate_event(latest_message, profile)
         safe_messages = tuple(
             send_guard.validate_reply(message)
-            for message in prepare_reply_messages_for_send(draft)
+            for message in prepare_reply_messages_for_send(
+                draft,
+                split_messages=send_guard.config.split_messages,
+                separators=send_guard.config.split_separators,
+            )
         )
         if not safe_messages:
             raise AutoSendGuardError("model returned an empty reply")

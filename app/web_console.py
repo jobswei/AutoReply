@@ -143,6 +143,20 @@ ENV_SETTING_FIELDS: tuple[EnvSettingField, ...] = (
         choices=("enter", "cmd-enter"),
     ),
     EnvSettingField(
+        "AUTO_SEND_SPLIT_MESSAGES",
+        "多句拆分为多条消息",
+        "自动发送",
+        input_type="checkbox",
+        value_kind="bool",
+        default="true",
+    ),
+    EnvSettingField(
+        "AUTO_SEND_SPLIT_SEPARATORS",
+        "消息拆分符号",
+        "自动发送",
+        default="。",
+    ),
+    EnvSettingField(
         "AUTO_SEND_MAX_MESSAGE_AGE_SECONDS",
         "消息最大年龄秒数",
         "自动发送",
@@ -645,7 +659,11 @@ def replan_contact_reply(
         try:
             safe_messages = tuple(
                 guard.validate_reply(message)
-                for message in prepare_reply_messages_for_send(draft)
+                for message in prepare_reply_messages_for_send(
+                    draft,
+                    split_messages=automation_config.split_messages,
+                    separators=automation_config.split_separators,
+                )
             )
             if not safe_messages:
                 raise AutoSendGuardError("model returned an empty reply")

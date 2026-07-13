@@ -118,6 +118,8 @@ class ContextConfig:
 class AutomationConfig:
     auto_send_enabled: bool = False
     send_key: str = "enter"
+    split_messages: bool = True
+    split_separators: str = "。"
     max_message_age_seconds: float = 180.0
     min_send_interval_seconds: float = 10.0
     max_sends_per_hour: int = 20
@@ -129,6 +131,13 @@ class AutomationConfig:
         send_key = os.getenv("SEND_KEY", "enter").strip().lower()
         if send_key not in ("enter", "cmd-enter"):
             raise ConfigurationError("SEND_KEY must be enter or cmd-enter.")
+        split_messages = _env_bool("AUTO_SEND_SPLIT_MESSAGES", True)
+        split_separators = os.getenv("AUTO_SEND_SPLIT_SEPARATORS", "。").strip()
+        if split_messages and not split_separators:
+            raise ConfigurationError(
+                "AUTO_SEND_SPLIT_SEPARATORS must not be empty when "
+                "AUTO_SEND_SPLIT_MESSAGES is true."
+            )
         max_message_age_seconds = float(
             os.getenv("AUTO_SEND_MAX_MESSAGE_AGE_SECONDS", "180")
         )
@@ -152,6 +161,8 @@ class AutomationConfig:
         return cls(
             auto_send_enabled=_env_bool("AUTO_SEND_ENABLED", False),
             send_key=send_key,
+            split_messages=split_messages,
+            split_separators=split_separators,
             max_message_age_seconds=max_message_age_seconds,
             min_send_interval_seconds=min_send_interval_seconds,
             max_sends_per_hour=max_sends_per_hour,

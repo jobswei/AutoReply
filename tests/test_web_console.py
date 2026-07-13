@@ -145,6 +145,17 @@ class WebConsoleReplanTests(unittest.TestCase):
 
 
 class WebConsoleEnvTests(unittest.TestCase):
+    def test_exposes_reply_split_settings(self) -> None:
+        settings = load_env_settings(Path("/missing/env/file"))
+        fields = {item["key"]: item for item in settings["fields"]}
+
+        self.assertEqual(
+            fields["AUTO_SEND_SPLIT_MESSAGES"]["input_type"],
+            "checkbox",
+        )
+        self.assertEqual(fields["AUTO_SEND_SPLIT_MESSAGES"]["default"], "true")
+        self.assertEqual(fields["AUTO_SEND_SPLIT_SEPARATORS"]["default"], "。")
+
     def test_exposes_multiline_llm_system_prompt_setting(self) -> None:
         settings = load_env_settings(Path("/missing/env/file"))
         field = next(

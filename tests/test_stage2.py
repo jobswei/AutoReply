@@ -14,7 +14,13 @@ from unittest.mock import Mock, patch
 import httpx
 from PIL import Image, ImageDraw
 
-from app.config import AutomationConfig, ContextConfig, LLMConfig, OCRConfig
+from app.config import (
+    AutomationConfig,
+    ConfigurationError,
+    ContextConfig,
+    LLMConfig,
+    OCRConfig,
+)
 from app.contacts import ContactConfigError, ContactProfiles
 from app.llm.client import ChatMessage, OpenAICompatibleClient
 from app.services.notification_context import initialize_notification_histories
@@ -872,11 +878,35 @@ system_prompt = "不要回复"
 
         self.assertEqual(
             split_reply_messages(reply),
-            ("第一句。", "第二句。", "真的吗？", "OK."),
+            ("第一句。", "第二句。", "真的吗？OK."),
         )
         self.assertEqual(
             prepare_reply_messages_for_send(reply),
-            ("第一句", "第二句", "真的吗？", "OK"),
+            ("第一句", "第二句", "真的吗？OK"),
+        )
+
+    def test_reply_split_separators_are_configurable(self) -> None:
+        reply = "第一句。第二句！第三句？"
+
+        self.assertEqual(
+            prepare_reply_messages_for_send(reply, separators="。！？"),
+            ("第一句", "第二句！", "第三句？"),
+        )
+
+    def test_reply_newlines_remain_in_one_message(self) -> None:
+        reply = "第一行\n第二行"
+
+        self.assertEqual(
+            prepare_reply_messages_for_send(reply),
+            ("第一行\n第二行",),
+        )
+
+    def test_reply_splitting_can_be_disabled(self) -> None:
+        reply = "第一句。\n第二句。"
+
+        self.assertEqual(
+            prepare_reply_messages_for_send(reply, split_messages=False),
+            ("第一句。\n第二句",),
         )
 
     def test_live_send_splits_multi_sentence_reply_into_messages(self) -> None:
@@ -993,6 +1023,32 @@ system_prompt = "不要回复"
         self.assertEqual(draft_row["draft_content"], "只生成草稿")
         self.assertEqual(draft_row["source"], "notification-send-aborted")
         self.assertIn("contact auto_send is false", output.getvalue())
+
+
+class AutomationConfigTests(unittest.TestCase):
+    def test_reads_reply_split_settings_from_environment(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTO_SEND_SPLIT_MESSAGES": "false",
+                "AUTO_SEND_SPLIT_SEPARATORS": "！？",
+            },
+        ):
+            config = AutomationConfig.from_env()
+
+        self.assertFalse(config.split_messages)
+        self.assertEqual(config.split_separators, "！？")
+
+    def test_enabled_reply_splitting_requires_a_separator(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTO_SEND_SPLIT_MESSAGES": "true",
+                "AUTO_SEND_SPLIT_SEPARATORS": "",
+            },
+        ):
+            with self.assertRaisesRegex(ConfigurationError, "must not be empty"):
+                AutomationConfig.from_env()
 
 
 class AutoSendGuardTests(unittest.TestCase):
