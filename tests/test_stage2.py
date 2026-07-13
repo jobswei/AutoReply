@@ -23,7 +23,7 @@ from app.config import (
     OCRConfig,
 )
 from app.contacts import ContactConfigError, ContactProfiles
-from app.llm.client import ChatMessage, OpenAICompatibleClient
+from app.llm.client import ChatMessage, LLMError, OpenAICompatibleClient
 from app.services.notification_context import initialize_notification_histories
 from app.services.reply_format import (
     prepare_reply_messages_for_send,
@@ -188,6 +188,45 @@ class LLMClientTests(unittest.TestCase):
             )
         finally:
             http_client.close()
+
+    def test_retries_read_timeouts_before_returning_reply(self) -> None:
+        request_count = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal request_count
+            request_count += 1
+            if request_count < 3:
+                raise httpx.ReadTimeout("slow model", request=request)
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "重试成功"}}]},
+            )
+
+        http_client = httpx.Client(transport=httpx.MockTransport(handler))
+        config = LLMConfig(
+            base_url="https://example.test/v1",
+            api_key="",
+            model="test-model",
+            max_retries=2,
+            retry_delay_seconds=0.1,
+        )
+        client = OpenAICompatibleClient(config, http_client=http_client)
+        try:
+            with patch("app.llm.client.time.sleep") as sleep:
+                reply = client.draft_reply(
+                    "朋友",
+                    [ChatMessage("user", "在吗")],
+                    "自然回复",
+                )
+        finally:
+            http_client.close()
+
+        self.assertEqual(reply, "重试成功")
+        self.assertEqual(request_count, 3)
+        self.assertEqual(
+            [item.args[0] for item in sleep.call_args_list],
+            [0.1, 0.2],
+        )
 
     def test_uses_configured_system_prompt_template(self) -> None:
         config = LLMConfig(
@@ -495,6 +534,35 @@ system_prompt = "不要回复"
         _, context, _ = client.draft_reply.call_args.args
         self.assertEqual(context[-1].content, "第一段\n第二段")
         self.assertIn("batched incoming: 2", output.getvalue())
+
+    def test_llm_failure_does_not_stop_notification_batcher(self) -> None:
+        client = Mock()
+        client.draft_reply.side_effect = LLMError("request timed out")
+        profiles = self._profiles()
+        message = self._message(22, "wxid_alice", "小李", "在吗")
+        output = io.StringIO()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with DedupeStore(Path(directory) / "dedupe.db") as dedupe:
+                batcher = NotificationBatcher(
+                    reply_wait_seconds=0,
+                    profiles=profiles,
+                    histories={},
+                    context_config=ContextConfig(max_messages=12, max_chars=1600),
+                    client=client,
+                    dedupe=dedupe,
+                    show_text=False,
+                    report_ignored=False,
+                    action="terminal",
+                    send_guard=None,
+                    sender=None,
+                )
+                with redirect_stdout(output):
+                    batcher.enqueue(message, now=10.0)
+                    batcher.flush_ready(now=10.0)
+
+        client.draft_reply.assert_called_once()
+        self.assertIn("watcher continuing", output.getvalue())
 
     def test_loads_persisted_history_when_live_context_is_empty(self) -> None:
         class RecordingClient:

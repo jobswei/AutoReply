@@ -156,6 +156,16 @@ class WebConsoleEnvTests(unittest.TestCase):
         self.assertEqual(fields["AUTO_SEND_SPLIT_MESSAGES"]["default"], "true")
         self.assertEqual(fields["AUTO_SEND_SPLIT_SEPARATORS"]["default"], "。")
 
+    def test_exposes_llm_timeout_and_retry_settings(self) -> None:
+        settings = load_env_settings(Path("/missing/env/file"))
+        fields = {item["key"]: item for item in settings["fields"]}
+
+        self.assertEqual(fields["LLM_TIMEOUT_SECONDS"]["default"], "60")
+        self.assertEqual(fields["LLM_MAX_RETRIES"]["default"], "2")
+        self.assertEqual(fields["LLM_MAX_RETRIES"]["value_kind"], "int")
+        self.assertEqual(fields["LLM_RETRY_DELAY_SECONDS"]["default"], "1")
+        self.assertIn('field.value_kind === "int"', INDEX_HTML)
+
     def test_exposes_multiline_llm_system_prompt_setting(self) -> None:
         settings = load_env_settings(Path("/missing/env/file"))
         field = next(

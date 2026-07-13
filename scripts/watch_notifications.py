@@ -258,23 +258,30 @@ class NotificationBatcher:
 
     def _flush_chat(self, chat_id: str) -> None:
         batch = self._pending.pop(chat_id)
-        process_message_batch(
-            tuple(batch.messages),
-            profile=batch.profile,
-            histories=self.histories,
-            context_config=self.context_config,
-            client=self.client,
-            dedupe=self.dedupe,
-            show_text=self.show_text,
-            action=self.action,
-            send_guard=self.send_guard,
-            sender=self.sender,
-            conversation_store=self.conversation_store,
-            history_sync=self.history_sync,
-            event_source=self.event_source,
-            record_user_message=self.record_user_message,
-            append_incoming_to_context=self.append_incoming_to_context,
-        )
+        try:
+            process_message_batch(
+                tuple(batch.messages),
+                profile=batch.profile,
+                histories=self.histories,
+                context_config=self.context_config,
+                client=self.client,
+                dedupe=self.dedupe,
+                show_text=self.show_text,
+                action=self.action,
+                send_guard=self.send_guard,
+                sender=self.sender,
+                conversation_store=self.conversation_store,
+                history_sync=self.history_sync,
+                event_source=self.event_source,
+                record_user_message=self.record_user_message,
+                append_incoming_to_context=self.append_incoming_to_context,
+            )
+        except LLMError as exc:
+            print(
+                "LLM draft failed for "
+                f"profile={displayed(batch.profile.name, self.show_text)}; "
+                f"watcher continuing: {exc}"
+            )
 
 
 def process_message_batch(

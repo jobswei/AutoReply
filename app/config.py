@@ -31,7 +31,9 @@ class LLMConfig:
     api_key: str
     model: str
     system_prompt: str = DEFAULT_LLM_SYSTEM_PROMPT
-    timeout_seconds: float = 20.0
+    timeout_seconds: float = 60.0
+    max_retries: int = 2
+    retry_delay_seconds: float = 1.0
     temperature: float = 0.7
     max_tokens: int = 180
 
@@ -67,12 +69,26 @@ class LLMConfig:
                 f"Missing {joined}. Add the values to .env before generating a draft."
             )
 
+        timeout_seconds = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
+        max_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))
+        retry_delay_seconds = float(os.getenv("LLM_RETRY_DELAY_SECONDS", "1"))
+        if timeout_seconds <= 0:
+            raise ConfigurationError("LLM_TIMEOUT_SECONDS must be positive.")
+        if max_retries < 0:
+            raise ConfigurationError("LLM_MAX_RETRIES must not be negative.")
+        if retry_delay_seconds < 0:
+            raise ConfigurationError(
+                "LLM_RETRY_DELAY_SECONDS must not be negative."
+            )
+
         return cls(
             base_url=base_url,
             api_key=api_key,
             model=model,
             system_prompt=system_prompt,
-            timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "20")),
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+            retry_delay_seconds=retry_delay_seconds,
             temperature=float(os.getenv("LLM_TEMPERATURE", "0.7")),
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", "180")),
         )

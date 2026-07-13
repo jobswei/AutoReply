@@ -63,6 +63,7 @@ class EnvSettingField:
             "label": self.label,
             "section": self.section,
             "input_type": self.input_type,
+            "value_kind": self.value_kind,
             "default": self.default,
             "secret": self.secret,
             "choices": list(self.choices),
@@ -87,8 +88,26 @@ ENV_SETTING_FIELDS: tuple[EnvSettingField, ...] = (
         "模型",
         input_type="number",
         value_kind="float",
-        default="20",
+        default="60",
         min_value=0.1,
+    ),
+    EnvSettingField(
+        "LLM_MAX_RETRIES",
+        "请求重试次数",
+        "模型",
+        input_type="number",
+        value_kind="int",
+        default="2",
+        min_value=0,
+    ),
+    EnvSettingField(
+        "LLM_RETRY_DELAY_SECONDS",
+        "重试等待秒数",
+        "模型",
+        input_type="number",
+        value_kind="float",
+        default="1",
+        min_value=0,
     ),
     EnvSettingField(
         "LLM_TEMPERATURE",
@@ -2307,7 +2326,7 @@ INDEX_HTML = r"""<!doctype html>
         input = `<textarea id="${id}" data-key="${field.key}">${escapeHtml(value)}</textarea>`;
       } else {
         const type = field.input_type === "password" ? "password" : field.input_type === "number" ? "number" : "text";
-        const step = field.input_type === "number" ? ` step="${field.key.includes("TOKENS") || field.key.includes("MESSAGES") || field.key.includes("LIMIT") || field.key.includes("PER_HOUR") || field.key.includes("CHARS") ? "1" : "0.1"}"` : "";
+        const step = field.input_type === "number" ? ` step="${field.value_kind === "int" ? "1" : "0.1"}"` : "";
         const placeholder = field.secret ? (configured ? "已设置，留空不修改" : "未设置") : "";
         input = `<input id="${id}" data-key="${field.key}" type="${type}" value="${field.secret ? "" : escapeHtml(value)}" placeholder="${placeholder}"${step}>`;
       }

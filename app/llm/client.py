@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence
 
@@ -40,7 +41,10 @@ class OpenAICompatibleClient:
         self.config = config
         self._owns_client = http_client is None
         self.http_client = http_client or httpx.Client(
-            timeout=config.timeout_seconds
+            timeout=httpx.Timeout(
+                config.timeout_seconds,
+                connect=min(config.timeout_seconds, 10.0),
+            )
         )
 
     def close(self) -> None:
@@ -101,10 +105,7 @@ class OpenAICompatibleClient:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
 
         try:
-            response = self.http_client.post(
-                self.config.endpoint, headers=headers, json=payload
-            )
-            response.raise_for_status()
+            response = self._post_with_retries(headers, payload)
             try:
                 data = response.json()
             except ValueError as exc:
@@ -125,6 +126,35 @@ class OpenAICompatibleClient:
             raise LLMError("Model API returned an empty reply.")
         return reply
 
+    def _post_with_retries(
+        self,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+    ) -> httpx.Response:
+        attempts = self.config.max_retries + 1
+        for attempt in range(attempts):
+            try:
+                response = self.http_client.post(
+                    self.config.endpoint,
+                    headers=headers,
+                    json=payload,
+                )
+                response.raise_for_status()
+                return response
+            except httpx.HTTPStatusError as exc:
+                if (
+                    exc.response.status_code not in _RETRYABLE_STATUS_CODES
+                    or attempt + 1 >= attempts
+                ):
+                    raise
+            except (httpx.TimeoutException, httpx.NetworkError):
+                if attempt + 1 >= attempts:
+                    raise
+
+            time.sleep(self.config.retry_delay_seconds * (2**attempt))
+
+        raise AssertionError("retry loop completed without a response")
+
 
 def _content_text(content: Any) -> str:
     if isinstance(content, str):
@@ -137,3 +167,6 @@ def _content_text(content: Any) -> str:
         ]
         return "".join(parts)
     raise TypeError("Unsupported model response content")
+
+
+_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
