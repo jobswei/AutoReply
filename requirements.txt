@@ -1,0 +1,6 @@
+pyobjc-framework-ApplicationServices>=12.2,<13
+pyobjc-framework-Vision>=12.2,<13
+httpx>=0.28,<1
+Pillow>=11,<13
+python-dotenv>=1.1,<2
+zstandard>=0.23,<1
