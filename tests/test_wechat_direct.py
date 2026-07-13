@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import zstandard
 
 from app.sources.wechat_direct import (
+    _copy_database_snapshot,
     _decrypt_database,
     _read_contact_messages,
     probe_wechat_history_source,
@@ -19,7 +20,7 @@ from app.sources.wechat_direct import (
 
 
 class WeChatDirectHistoryTests(unittest.TestCase):
-    def test_decrypt_failure_reuses_last_verified_cache_read_only(self) -> None:
+    def test_decrypt_failure_uses_isolated_snapshot_and_verified_cache(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             storage = root / "db_storage"
@@ -66,7 +67,31 @@ class WeChatDirectHistoryTests(unittest.TestCase):
         self.assertEqual(first, cached)
         self.assertEqual(second, cached)
         run.assert_called_once()
-        self.assertTrue(run.call_args.args[0][-1].endswith("?mode=ro"))
+        command = run.call_args.args[0]
+        sqlcipher_source = Path(command[-1])
+        self.assertEqual(sqlcipher_source.name, source.name)
+        self.assertNotEqual(sqlcipher_source, source)
+        self.assertFalse(sqlcipher_source.exists())
+
+    def test_copies_native_database_and_wal_before_decryption(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "native" / "message_1.db"
+            source.parent.mkdir()
+            source.write_bytes(b"database")
+            Path(f"{source}-wal").write_bytes(b"wal")
+            Path(f"{source}-shm").write_bytes(b"shm")
+            snapshot_dir = root / "snapshot"
+            snapshot_dir.mkdir()
+
+            snapshot = _copy_database_snapshot(
+                source,
+                snapshot_dir / source.name,
+            )
+
+            self.assertEqual(snapshot.read_bytes(), b"database")
+            self.assertEqual(Path(f"{snapshot}-wal").read_bytes(), b"wal")
+            self.assertEqual(Path(f"{snapshot}-shm").read_bytes(), b"shm")
 
     def test_missing_rotated_source_reuses_last_verified_cache(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

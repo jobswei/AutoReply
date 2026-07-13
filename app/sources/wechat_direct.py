@@ -300,18 +300,26 @@ def _decrypt_database(
             "DETACH DATABASE plaintext;\n"
         )
         try:
-            result = subprocess.run(
-                [
-                    sqlcipher,
-                    "-batch",
-                    "-bail",
-                    f"{source.resolve().as_uri()}?mode=ro",
-                ],
-                input=commands,
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
+            with tempfile.TemporaryDirectory(
+                dir=destination.parent,
+                prefix=f".{source.name}.source-",
+            ) as snapshot_directory:
+                snapshot = _copy_database_snapshot(
+                    source,
+                    Path(snapshot_directory) / source.name,
+                )
+                result = subprocess.run(
+                    [
+                        sqlcipher,
+                        "-batch",
+                        "-bail",
+                        str(snapshot),
+                    ],
+                    input=commands,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
             detail = result.stderr.strip() or result.stdout.strip() or "empty output"
             failed = (
                 result.returncode != 0
@@ -340,6 +348,45 @@ def _decrypt_database(
         _SUCCESSFUL_DECRYPT_SIGNATURES[source_key] = signature
         _FAILED_DECRYPT_SIGNATURES.pop(source_key, None)
         return destination
+
+
+def _copy_database_snapshot(source: Path, destination: Path) -> Path:
+    source_files = (
+        source,
+        Path(f"{source}-wal"),
+        Path(f"{source}-shm"),
+    )
+    for _ in range(3):
+        before = _snapshot_signatures(source_files)
+        if before[0] is None:
+            raise FileNotFoundError(f"微信数据库不存在：{source}")
+        for source_file in source_files:
+            (destination.parent / source_file.name).unlink(missing_ok=True)
+        try:
+            for source_file, signature in zip(source_files, before):
+                if signature is None:
+                    continue
+                copied = destination.parent / source_file.name
+                with source_file.open("rb") as reader, copied.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                copied.chmod(0o600)
+        except OSError:
+            continue
+        if before == _snapshot_signatures(source_files):
+            return destination
+    raise RuntimeError(f"微信数据库正在持续变化，无法取得一致的只读快照：{source}")
+
+
+def _snapshot_signatures(
+    paths: tuple[Path, ...],
+) -> tuple[tuple[int, int] | None, ...]:
+    signatures: list[tuple[int, int] | None] = []
+    for path in paths:
+        try:
+            signatures.append(_source_signature(path))
+        except FileNotFoundError:
+            signatures.append(None)
+    return tuple(signatures)
 
 
 def _source_signature(path: Path) -> tuple[int, int]:
