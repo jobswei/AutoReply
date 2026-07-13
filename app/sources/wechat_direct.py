@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +17,11 @@ import zstandard
 
 from app.contacts import ContactProfile, normalize_contact_name
 from app.storage.conversation import ConversationStore, NativeChatMessage
+
+
+_SUCCESSFUL_DECRYPT_SIGNATURES: dict[str, tuple[int, int]] = {}
+_FAILED_DECRYPT_SIGNATURES: dict[str, tuple[int, int]] = {}
+_MISSING_SOURCE_CACHE_PATHS: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -244,46 +251,114 @@ def _decrypt_database(
     if sqlcipher is None:
         raise RuntimeError("未安装 sqlcipher")
     source = db_storage / relative_path
-    if not source.is_file():
-        raise FileNotFoundError(f"微信数据库不存在：{source}")
     destination = output_root / relative_path
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination.parent.chmod(0o700)
-    temporary = destination.with_name(f".{destination.name}.tmp")
-    temporary.unlink(missing_ok=True)
-    escaped_path = str(temporary.resolve()).replace("'", "''")
-    commands = (
-        f'PRAGMA key = "x\'{key}\'";\n'
-        "PRAGMA cipher_page_size = 4096;\n"
-        f"ATTACH DATABASE '{escaped_path}' AS plaintext KEY '';\n"
-        "SELECT sqlcipher_export('plaintext');\n"
-        "DETACH DATABASE plaintext;\n"
-    )
-    result = subprocess.run(
-        [sqlcipher, str(source)],
-        input=commands,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    if (
-        result.returncode != 0
-        or "Error" in result.stderr
-        or not temporary.is_file()
-        or temporary.stat().st_size == 0
-    ):
-        temporary.unlink(missing_ok=True)
-        detail = result.stderr.strip() or result.stdout.strip() or "empty output"
-        raise RuntimeError(f"解密微信数据库失败 {relative_path}：{detail[:300]}")
-    connection = sqlite3.connect(f"file:{temporary}?mode=ro", uri=True)
+    if not source.is_file():
+        if _is_readable_sqlite(destination):
+            source_key = str(source.resolve())
+            if source_key not in _MISSING_SOURCE_CACHE_PATHS:
+                print(
+                    f"微信数据库已轮换或暂时不存在 {relative_path}，"
+                    "继续使用最后一次有效缓存"
+                )
+                _MISSING_SOURCE_CACHE_PATHS.add(source_key)
+            return destination
+        raise FileNotFoundError(f"微信数据库不存在：{source}")
+    _MISSING_SOURCE_CACHE_PATHS.discard(str(source.resolve()))
+    lock_path = destination.with_name(f".{destination.name}.lock")
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        lock_path.chmod(0o600)
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        signature = _source_signature(source)
+        source_key = str(source.resolve())
+        if (
+            _SUCCESSFUL_DECRYPT_SIGNATURES.get(source_key) == signature
+            and _is_readable_sqlite(destination)
+        ):
+            return destination
+        if (
+            _FAILED_DECRYPT_SIGNATURES.get(source_key) == signature
+            and _is_readable_sqlite(destination)
+        ):
+            return destination
+
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+        )
+        os.close(descriptor)
+        temporary = Path(temporary_name)
+        temporary.unlink()
+        escaped_path = str(temporary.resolve()).replace("'", "''")
+        commands = (
+            f'PRAGMA key = "x\'{key}\'";\n'
+            "PRAGMA cipher_page_size = 4096;\n"
+            f"ATTACH DATABASE '{escaped_path}' AS plaintext KEY '';\n"
+            "SELECT sqlcipher_export('plaintext');\n"
+            "DETACH DATABASE plaintext;\n"
+        )
+        try:
+            result = subprocess.run(
+                [
+                    sqlcipher,
+                    "-batch",
+                    "-bail",
+                    f"{source.resolve().as_uri()}?mode=ro",
+                ],
+                input=commands,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            detail = result.stderr.strip() or result.stdout.strip() or "empty output"
+            failed = (
+                result.returncode != 0
+                or "Error" in result.stderr
+                or not temporary.is_file()
+                or temporary.stat().st_size == 0
+                or not _is_readable_sqlite(temporary)
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            detail = str(exc)
+            failed = True
+        if failed:
+            temporary.unlink(missing_ok=True)
+            if _is_readable_sqlite(destination):
+                _FAILED_DECRYPT_SIGNATURES[source_key] = signature
+                print(
+                    f"微信数据库刷新失败 {relative_path}，继续使用最后一次有效缓存："
+                    f"{detail[:200]}"
+                )
+                return destination
+            raise RuntimeError(f"解密微信数据库失败 {relative_path}：{detail[:300]}")
+
+        temporary.chmod(0o600)
+        temporary.replace(destination)
+        destination.chmod(0o600)
+        _SUCCESSFUL_DECRYPT_SIGNATURES[source_key] = signature
+        _FAILED_DECRYPT_SIGNATURES.pop(source_key, None)
+        return destination
+
+
+def _source_signature(path: Path) -> tuple[int, int]:
+    status = path.stat()
+    return status.st_mtime_ns, status.st_size
+
+
+def _is_readable_sqlite(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
     try:
-        connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
-    finally:
-        connection.close()
-    temporary.chmod(0o600)
-    temporary.replace(destination)
-    destination.chmod(0o600)
-    return destination
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return False
+    return True
 
 
 def _resolve_profile_username(contact_db: Path, profile: ContactProfile) -> str:

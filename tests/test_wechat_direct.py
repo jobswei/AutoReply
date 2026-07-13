@@ -1,17 +1,133 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import zstandard
 
-from app.sources.wechat_direct import _read_contact_messages, probe_wechat_history_source
+from app.sources.wechat_direct import (
+    _decrypt_database,
+    _read_contact_messages,
+    probe_wechat_history_source,
+)
 
 
 class WeChatDirectHistoryTests(unittest.TestCase):
+    def test_decrypt_failure_reuses_last_verified_cache_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            storage = root / "db_storage"
+            output = root / "decrypted"
+            source = storage / "message" / "message_0.db"
+            cached = output / "message" / "message_0.db"
+            source.parent.mkdir(parents=True)
+            cached.parent.mkdir(parents=True)
+            source.write_bytes(b"encrypted source")
+            connection = sqlite3.connect(cached)
+            connection.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY)")
+            connection.commit()
+            connection.close()
+            failed_export = Mock(
+                returncode=1,
+                stderr="database disk image is malformed",
+                stdout="",
+            )
+
+            with (
+                patch(
+                    "app.sources.wechat_direct._sqlcipher_path",
+                    return_value="/fake/sqlcipher",
+                ),
+                patch(
+                    "app.sources.wechat_direct.subprocess.run",
+                    return_value=failed_export,
+                ) as run,
+            ):
+                with redirect_stdout(io.StringIO()):
+                    first = _decrypt_database(
+                        storage,
+                        output,
+                        "message/message_0.db",
+                        {"message/message_0.db": "0" * 64},
+                    )
+                    second = _decrypt_database(
+                        storage,
+                        output,
+                        "message/message_0.db",
+                        {"message/message_0.db": "0" * 64},
+                    )
+
+        self.assertEqual(first, cached)
+        self.assertEqual(second, cached)
+        run.assert_called_once()
+        self.assertTrue(run.call_args.args[0][-1].endswith("?mode=ro"))
+
+    def test_missing_rotated_source_reuses_last_verified_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "decrypted"
+            cached = output / "message" / "message_0.db"
+            cached.parent.mkdir(parents=True)
+            connection = sqlite3.connect(cached)
+            connection.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY)")
+            connection.commit()
+            connection.close()
+
+            output_text = io.StringIO()
+            with redirect_stdout(output_text):
+                result = _decrypt_database(
+                    root / "db_storage",
+                    output,
+                    "message/message_0.db",
+                    {"message/message_0.db": "0" * 64},
+                )
+                _decrypt_database(
+                    root / "db_storage",
+                    output,
+                    "message/message_0.db",
+                    {"message/message_0.db": "0" * 64},
+                )
+
+        self.assertEqual(result, cached)
+        self.assertEqual(output_text.getvalue().count("继续使用最后一次有效缓存"), 1)
+
+    def test_decrypt_failure_without_cache_still_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            storage = root / "db_storage"
+            source = storage / "message" / "message_0.db"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"encrypted source")
+            failed_export = Mock(
+                returncode=1,
+                stderr="database disk image is malformed",
+                stdout="",
+            )
+
+            with (
+                patch(
+                    "app.sources.wechat_direct._sqlcipher_path",
+                    return_value="/fake/sqlcipher",
+                ),
+                patch(
+                    "app.sources.wechat_direct.subprocess.run",
+                    return_value=failed_export,
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "malformed"):
+                    _decrypt_database(
+                        storage,
+                        root / "decrypted",
+                        "message/message_0.db",
+                        {"message/message_0.db": "0" * 64},
+                    )
+
     def test_probe_accepts_readable_sqlite_database(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "history.db"
