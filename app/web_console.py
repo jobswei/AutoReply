@@ -807,6 +807,8 @@ class WatcherManager:
         self._reader: threading.Thread | None = None
         self._started_at: str | None = None
         self._last_command: list[str] = []
+        self._last_show_text = False
+        self._last_report_ignored = False
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -861,6 +863,8 @@ class WatcherManager:
             self._process = process
             self._started_at = datetime.now().isoformat(timespec="seconds")
             self._last_command = command
+            self._last_show_text = show_text
+            self._last_report_ignored = report_ignored
             self._reader = threading.Thread(
                 target=self._copy_output,
                 args=(process,),
@@ -889,6 +893,18 @@ class WatcherManager:
                 f"=== {datetime.now().isoformat(timespec='seconds')} watcher stopped returncode={process.returncode} ===\n"
             )
             return self._status_unlocked()
+
+    def restart_if_running(self) -> bool:
+        with self._lock:
+            process = self._process
+            if process is None or process.poll() is not None:
+                return False
+            show_text = self._last_show_text
+            report_ignored = self._last_report_ignored
+
+        self.stop()
+        self.start(show_text=show_text, report_ignored=report_ignored)
+        return True
 
     def _copy_output(self, process: subprocess.Popen[str]) -> None:
         assert process.stdout is not None
@@ -1018,27 +1034,30 @@ def make_handler(
                     if not isinstance(values, dict):
                         raise ValueError("values must be an object.")
                     update_env_file(env_path, values)
-                    self._send_json(
-                        build_state(
-                            manager,
-                            env_path,
-                            contacts_path,
-                            dedupe_path,
-                            history_path,
-                        )
+                    load_dotenv(env_path, override=True)
+                    watcher_restarted = manager.restart_if_running()
+                    response = build_state(
+                        manager,
+                        env_path,
+                        contacts_path,
+                        dedupe_path,
+                        history_path,
                     )
+                    response["watcher_restarted"] = watcher_restarted
+                    self._send_json(response)
                     return
                 if parsed.path == "/api/settings/contacts":
                     save_contacts_payload(contacts_path, payload)
-                    self._send_json(
-                        build_state(
-                            manager,
-                            env_path,
-                            contacts_path,
-                            dedupe_path,
-                            history_path,
-                        )
+                    watcher_restarted = manager.restart_if_running()
+                    response = build_state(
+                        manager,
+                        env_path,
+                        contacts_path,
+                        dedupe_path,
+                        history_path,
                     )
+                    response["watcher_restarted"] = watcher_restarted
+                    self._send_json(response)
                     return
                 if parsed.path.startswith("/api/messages/") and parsed.path.endswith("/actual-reply"):
                     message_id_text = parsed.path.removeprefix("/api/messages/").removesuffix("/actual-reply")
@@ -2415,10 +2434,11 @@ INDEX_HTML = r"""<!doctype html>
       }
       try {
         state.data = await api("/api/settings/env", { method: "POST", body: JSON.stringify({ values }) });
+        const watcherRestarted = Boolean(state.data.watcher_restarted);
         state.dirty.env = false;
         state.rendered.env = false;
         render();
-        showToast("运行设置已保存");
+        showToast(watcherRestarted ? "运行设置已保存，watcher 已重启生效" : "运行设置已保存");
       } catch (error) {
         showToast(error.message, true);
       }
@@ -2517,10 +2537,11 @@ INDEX_HTML = r"""<!doctype html>
       };
       try {
         state.data = await api("/api/settings/contacts", { method: "POST", body: JSON.stringify(payload) });
+        const watcherRestarted = Boolean(state.data.watcher_restarted);
         state.dirty.contacts = false;
         state.rendered.contacts = false;
         render();
-        showToast("联系人配置已保存");
+        showToast(watcherRestarted ? "联系人配置已保存，watcher 已重启生效" : "联系人配置已保存");
       } catch (error) {
         showToast(error.message, true);
       }

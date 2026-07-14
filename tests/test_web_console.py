@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
 import tempfile
+import threading
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -10,8 +14,10 @@ from app.storage.conversation import ConversationStore
 from app.wechat.sender import WeChatSendResult
 from app.web_console import (
     INDEX_HTML,
+    WatcherManager,
     load_contacts_payload,
     load_env_settings,
+    make_handler,
     replan_contact_reply,
     save_contacts_payload,
     update_env_file,
@@ -25,6 +31,113 @@ class WebConsoleScrollTests(unittest.TestCase):
         self.assertIn("!state.logInitialized", INDEX_HTML)
         self.assertIn("messages.scrollTop = messages.scrollHeight", INDEX_HTML)
         self.assertIn("pane?.atBottom ? element.scrollHeight", INDEX_HTML)
+
+
+class WebConsoleWatcherManagerTests(unittest.TestCase):
+    def test_restart_if_running_preserves_start_options(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager = WatcherManager(root, root / "watcher.log", root / "history.db")
+            manager._process = Mock()
+            manager._process.poll.return_value = None
+            manager._last_show_text = True
+            manager._last_report_ignored = True
+
+            with (
+                patch.object(manager, "stop") as stop,
+                patch.object(manager, "start") as start,
+            ):
+                restarted = manager.restart_if_running()
+
+        self.assertTrue(restarted)
+        stop.assert_called_once_with()
+        start.assert_called_once_with(show_text=True, report_ignored=True)
+
+    def test_restart_if_running_leaves_stopped_watcher_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager = WatcherManager(root, root / "watcher.log", root / "history.db")
+
+            with (
+                patch.object(manager, "stop") as stop,
+                patch.object(manager, "start") as start,
+            ):
+                restarted = manager.restart_if_running()
+
+        self.assertFalse(restarted)
+        stop.assert_not_called()
+        start.assert_not_called()
+
+    def test_settings_save_reports_watcher_restart(self) -> None:
+        self.assertIn("运行设置已保存，watcher 已重启生效", INDEX_HTML)
+        self.assertIn("联系人配置已保存，watcher 已重启生效", INDEX_HTML)
+
+    def test_settings_endpoints_restart_running_watcher(self) -> None:
+        contacts_payload = {
+            "default": {"system_prompt": "默认语气"},
+            "contacts": [
+                {
+                    "name": "小李",
+                    "aliases": ["wxid_alice"],
+                    "send_name": "小李",
+                    "reply_enabled": True,
+                    "auto_send": True,
+                    "system_prompt": "朋友语气",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env_path = root / ".env"
+            contacts_path = root / "contacts.toml"
+            manager = Mock()
+            manager.restart_if_running.return_value = True
+            handler = make_handler(
+                manager,
+                env_path,
+                contacts_path,
+                root / "dedupe.db",
+                root / "history.db",
+            )
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+            server_thread.start()
+
+            def post(path: str, payload: dict[str, object]) -> dict[str, object]:
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{server.server_port}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    return json.loads(response.read())
+
+            try:
+                with (
+                    patch("app.web_console.build_state", return_value={"watcher": {}}),
+                    patch("app.web_console.load_dotenv") as load_dotenv,
+                ):
+                    env_response = post(
+                        "/api/settings/env",
+                        {"values": {"AUTO_SEND_ENABLED": True}},
+                    )
+                    contacts_response = post(
+                        "/api/settings/contacts",
+                        contacts_payload,
+                    )
+            finally:
+                server.shutdown()
+                server.server_close()
+                server_thread.join(timeout=3)
+
+            loaded_contacts = load_contacts_payload(contacts_path)
+
+        self.assertTrue(env_response["watcher_restarted"])
+        self.assertTrue(contacts_response["watcher_restarted"])
+        self.assertEqual(manager.restart_if_running.call_count, 2)
+        load_dotenv.assert_called_once_with(env_path, override=True)
+        self.assertTrue(loaded_contacts["contacts"][0]["auto_send"])
 
 
 class WebConsoleContactNavigationTests(unittest.TestCase):
