@@ -28,6 +28,16 @@ class WebConsoleScrollTests(unittest.TestCase):
 
 
 class WebConsoleContactNavigationTests(unittest.TestCase):
+    def test_global_contact_hub_opens_last_or_first_contact(self) -> None:
+        self.assertIn('id="contactHubBtn"', INDEX_HTML)
+        self.assertIn("人物详情", INDEX_HTML)
+        self.assertIn("renderContactHub(data.contacts?.contacts || [])", INDEX_HTML)
+        self.assertIn("auto_reply_last_contact", INDEX_HTML)
+        self.assertIn(
+            "button.href = `/contacts/${encodeURIComponent(targetName)}`",
+            INDEX_HTML,
+        )
+
     def test_contact_detail_has_direct_contact_switcher(self) -> None:
         self.assertIn('class="contact-toolbar"', INDEX_HTML)
         self.assertIn('id="contactSwitcher"', INDEX_HTML)

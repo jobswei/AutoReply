@@ -1312,6 +1312,20 @@ INDEX_HTML = r"""<!doctype html>
       border-color: var(--accent);
       color: white;
     }
+    .contact-hub-button {
+      min-height: 38px;
+      padding: 0 15px;
+      background: #20322e;
+      border-color: #20322e;
+      color: white;
+      font-weight: 700;
+      box-shadow: 0 5px 14px rgba(32, 50, 46, 0.18);
+    }
+    .contact-hub-button[aria-disabled="true"] {
+      opacity: 0.5;
+      pointer-events: none;
+      box-shadow: none;
+    }
     .button.danger {
       color: var(--danger);
     }
@@ -1776,6 +1790,7 @@ INDEX_HTML = r"""<!doctype html>
         <div class="path" id="projectRoot"></div>
       </div>
       <div class="runbar">
+        <a class="button contact-hub-button" id="contactHubBtn" href="/" aria-disabled="true" title="打开人物详情"><span>↗</span><span>人物详情</span></a>
         <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">读取中</span></span>
         <label class="check"><input type="checkbox" id="runShowText">日志显示正文</label>
         <label class="check"><input type="checkbox" id="runReportIgnored">报告忽略项</label>
@@ -1880,6 +1895,7 @@ INDEX_HTML = r"""<!doctype html>
       const detailMode = Boolean(state.activeContactName);
       $("#projectRoot").textContent = data.project_root;
       $("#logPath").textContent = data.log.path;
+      renderContactHub(data.contacts?.contacts || []);
       renderStatus(data.watcher);
       renderLog(data.log.tail);
       renderEvents(data.events.events || []);
@@ -1913,6 +1929,38 @@ INDEX_HTML = r"""<!doctype html>
       state.detailSignature = null;
       if (state.activeTab === "env" && (!state.dirty.env || !state.rendered.env)) renderEnv(data.env);
       if (state.activeTab === "contacts" && (!state.dirty.contacts || !state.rendered.contacts)) renderContacts(data.contacts);
+    }
+
+    function renderContactHub(contacts) {
+      const button = $("#contactHubBtn");
+      const names = (contacts || []).map(contact => contact.name).filter(Boolean);
+      let storedName = "";
+      try {
+        storedName = window.localStorage.getItem("auto_reply_last_contact") || "";
+      } catch (_error) {
+        storedName = "";
+      }
+      const targetName = names.includes(state.activeContactName)
+        ? state.activeContactName
+        : names.includes(storedName)
+          ? storedName
+          : names[0] || "";
+      if (!targetName) {
+        button.href = "/";
+        button.setAttribute("aria-disabled", "true");
+        button.title = "暂无可查看的联系人";
+        return;
+      }
+      if (state.activeContactName === targetName) {
+        try {
+          window.localStorage.setItem("auto_reply_last_contact", targetName);
+        } catch (_error) {
+          // The direct link still works when browser storage is unavailable.
+        }
+      }
+      button.href = `/contacts/${encodeURIComponent(targetName)}`;
+      button.removeAttribute("aria-disabled");
+      button.title = `打开 ${targetName} 的人物详情`;
     }
 
     function contactDetailSignature(detail, source, contacts) {
