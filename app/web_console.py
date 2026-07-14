@@ -1774,9 +1774,12 @@ INDEX_HTML = r"""<!doctype html>
     }
     th { color: var(--muted); font-weight: 600; }
     .settings {
+      height: calc(100vh - 112px);
+      max-height: calc(100vh - 112px);
       min-height: calc(100vh - 112px);
       display: grid;
-      grid-template-rows: auto 1fr;
+      grid-template-rows: auto minmax(0, 1fr);
+      overflow: hidden;
     }
     .tabs {
       display: grid;
@@ -1798,7 +1801,21 @@ INDEX_HTML = r"""<!doctype html>
       border-color: #20322e;
     }
     .tab-content {
-      overflow: auto;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      min-height: 0;
+      overflow: hidden;
+    }
+    .tab-content > .error.global {
+      margin: 10px 14px 0;
+    }
+    #envTab, #contactsTab {
+      grid-row: 2;
+      min-height: 0;
+      height: 100%;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-gutter: stable;
       padding: 14px;
     }
     .section-title {
@@ -1915,7 +1932,11 @@ INDEX_HTML = r"""<!doctype html>
         min-height: 520px;
         max-height: 520px;
       }
-      .settings { min-height: 520px; }
+      .settings {
+        height: 520px;
+        min-height: 520px;
+        max-height: 520px;
+      }
     }
     @media (max-width: 620px) {
       main { padding: 12px; }

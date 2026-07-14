@@ -33,6 +33,13 @@ class WebConsoleScrollTests(unittest.TestCase):
         self.assertIn("messages.scrollTop = messages.scrollHeight", INDEX_HTML)
         self.assertIn("pane?.atBottom ? element.scrollHeight", INDEX_HTML)
 
+    def test_settings_tabs_have_independent_scroll_containers(self) -> None:
+        self.assertIn("#envTab, #contactsTab {", INDEX_HTML)
+        self.assertIn("grid-row: 2", INDEX_HTML)
+        self.assertIn("overflow-y: auto", INDEX_HTML)
+        self.assertIn("overscroll-behavior: contain", INDEX_HTML)
+        self.assertIn("height: calc(100vh - 112px)", INDEX_HTML)
+
 
 class WebConsoleWatcherManagerTests(unittest.TestCase):
     def test_restart_if_running_preserves_start_options(self) -> None:
