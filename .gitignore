@@ -5,3 +5,6 @@ __pycache__/
 .env
 contacts.toml
 data/
+
+# Local-only deployment notes that must not be included in public distributions.
+docs/WECHAT_NATIVE_HISTORY.md

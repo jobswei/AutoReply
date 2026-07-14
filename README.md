@@ -1,8 +1,71 @@
-# WeChat Local Auto Reply
+<p align="center">
+  <img src="docs/hero.svg" alt="AutoReply — 让微信替你记住语气，也记住分寸" width="100%">
+</p>
 
-This project is being built in stages. Stage 1 is a read-only macOS
-Accessibility probe for the desktop WeChat client. It does not click, type,
-change the clipboard, or send messages.
+<p align="center">
+  <strong>不是机器人腔。是你的语气，在正确的时候出现。</strong>
+</p>
+
+<p align="center">
+  <code>Release 0.0.1</code>&nbsp;&nbsp;
+  <code>macOS</code>&nbsp;&nbsp;
+  <code>Local-first</code>&nbsp;&nbsp;
+  <code>Voice ready</code>&nbsp;&nbsp;
+  <code>Guarded sending</code>&nbsp;&nbsp;
+  <a href="LICENSE"><code>Apache-2.0</code></a>
+</p>
+
+<p align="center">
+  <a href="docs/index.html">沉浸式产品页</a> ·
+  <a href="#三分钟启动">三分钟启动</a> ·
+  <a href="#local-web-console">本地控制台</a> ·
+  <a href="CHANGELOG.md">0.0.1 发布说明</a>
+</p>
+
+---
+
+## 让每一条回复，听起来都像你
+
+AutoReply 是一套运行在你 Mac 上的微信回复工作台。它读取新的文字与语音消息，带着真实的双向聊天上下文，为不同联系人切换不同交流方式，然后把回复交给你确认，或在严密的安全条件下自动发出。
+
+> [!WARNING]
+> **当前仅支持 macOS。** 项目依赖 AppleScript、macOS Accessibility、Vision、Speech、Notification Center 以及 PyObjC 等 Apple 平台能力。Windows、Linux 和其他操作系统尚未适配，目前无法运行完整的消息读取、语音识别、窗口控制与发送流程。
+
+| 它懂上下文 | 它认得“谁是谁” | 它知道什么时候不该发 |
+| :--- | :--- | :--- |
+| 保留聊天时间线、实际回复与完整 LLM 请求，让下一次生成不失忆。 | 每个联系人都有独立别名、角色设定、语气和发送权限。 | 全局开关 + 联系人开关 + 去重 + 时效 + 长度 + 冷却 + 频率限制。 |
+
+### 0.0.1 已经能做什么
+
+- **后台发现新消息**：读取可用的微信原生历史；也可切换到 macOS 通知源。
+- **听懂语音**：优先复用微信转写，没有转写时可调用 macOS Speech 在本机识别近期语音。
+- **像你一样说话**：为家人、同事、好友分别定义关系、语气和回复边界。
+- **三档自动化**：只在终端给建议、写入微信输入框等待确认，或开启受保护的自动发送。
+- **本地可视化控制**：Web 控制台统一管理 watcher、联系人、运行参数、日志、历史消息与模型请求。
+- **兼容你的模型**：支持实现 `POST /chat/completions` 的 OpenAI 兼容服务。
+
+> [!IMPORTANT]
+> AutoReply 0.0.1 面向 macOS 与桌面版微信。自动发送默认关闭；建议先用草稿模式验证联系人匹配、模型风格和发送路径。
+
+## 三分钟启动
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+cp contacts.example.toml contacts.toml
+.venv/bin/python scripts/web_console.py
+```
+
+然后打开 [`http://127.0.0.1:8765`](http://127.0.0.1:8765)，填入模型配置、添加联系人，先从终端草稿模式开始。
+
+想先感受产品？直接下载并打开 [`docs/index.html`](docs/index.html)。它是一个无依赖、响应式、带交互的 0.0.1 产品落地页。
+
+---
+
+## Engineering guide
+
+以下内容记录从只读 UI 探针到原生历史、语音识别和受保护发送的完整工程路径，也可用于逐层排障。
 
 ## Stage 1: inspect the WeChat UI
 
@@ -388,9 +451,9 @@ outgoing messages are not available from Notification Center. Complete
 bidirectional history must come from a readable WeChat history source containing
 both incoming and outgoing messages. The current macOS WeChat 4.x local
 `db_storage` files are encrypted/packaged databases and are not ordinary SQLite.
-This project does not extract keys from WeChat processes or key files. Configure
-`WECHAT_HISTORY_DB_PATH` only with a readable exported or already-decrypted
-history database.
+Native history therefore requires locally provisioned access or a readable
+exported/already-decrypted history database. Never commit database credentials
+or decrypted chat data. Set `WECHAT_HISTORY_DB_PATH` only when using the latter.
 
 The earlier full-chat OCR scripts remain diagnostic/legacy tools and are not
 used to read messages or build context in `watch_notifications.py`. Guarded send
@@ -430,3 +493,10 @@ the next LLM request.
 The API key field is write-only in the UI: leaving it blank keeps the existing
 value. Saving contacts rewrites `contacts.toml` in a normalized format and
 first copies the previous file to `contacts.toml.bak`.
+
+## License
+
+Copyright 2026 AutoReply contributors.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). You may use, modify,
+and distribute this project under the terms of that license.

@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlparse
 import tomllib
 from dotenv import dotenv_values, load_dotenv
 
+from app import __version__
 from app.config import (
     AutomationConfig,
     ConfigurationError,
@@ -1013,6 +1014,7 @@ def build_state(
         errors["events"] = str(events["error"])
     wechat_history = probe_wechat_history_source().to_payload()
     return {
+        "version": __version__,
         "project_root": str(PROJECT_ROOT),
         "env": env,
         "contacts": contacts,
@@ -1035,7 +1037,7 @@ def make_handler(
     history_path: Path,
 ) -> type[BaseHTTPRequestHandler]:
     class ConsoleRequestHandler(BaseHTTPRequestHandler):
-        server_version = "AutoReplyConsole/1.0"
+        server_version = f"AutoReplyConsole/{__version__}"
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -1317,7 +1319,7 @@ INDEX_HTML = r"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Auto Reply Console</title>
+  <title>AutoReply __APP_VERSION__ · Console</title>
   <style>
     :root {
       color-scheme: light;
@@ -1961,7 +1963,7 @@ INDEX_HTML = r"""<!doctype html>
   <div class="app">
     <header>
       <div>
-        <h1>Auto Reply Console</h1>
+        <h1>AutoReply <span class="muted">__APP_VERSION__</span></h1>
         <div class="path" id="projectRoot"></div>
       </div>
       <div class="runbar">
@@ -2949,7 +2951,7 @@ INDEX_HTML = r"""<!doctype html>
   </script>
 </body>
 </html>
-"""
+""".replace("__APP_VERSION__", __version__)
 
 
 if __name__ == "__main__":

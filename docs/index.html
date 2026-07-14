@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b12">
+  <meta name="description" content="AutoReply 0.0.1 — 运行在 Mac 上、懂上下文和分寸的微信回复工作台。">
+  <title>AutoReply 0.0.1 — 让微信替你记住语气，也记住分寸</title>
+  <script>document.documentElement.classList.add("js");</script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f6f7fb;
+      --muted: #99a3b5;
+      --muted-2: #707a8d;
+      --page: #080b12;
+      --panel: rgba(17, 22, 34, 0.78);
+      --line: rgba(255, 255, 255, 0.105);
+      --line-strong: rgba(255, 255, 255, 0.19);
+      --mint: #51f2b6;
+      --mint-dark: #08271d;
+      --violet: #9b7cff;
+      --blue: #58a6ff;
+      --amber: #ffc66d;
+      --danger: #ff7890;
+      --max: 1180px;
+      --radius: 26px;
+      --shadow: 0 24px 90px rgba(0, 0, 0, 0.38);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      background:
+        radial-gradient(900px 520px at 72% -8%, rgba(114, 78, 245, 0.20), transparent 66%),
+        radial-gradient(700px 520px at -5% 28%, rgba(43, 214, 154, 0.09), transparent 70%),
+        var(--page);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      pointer-events: none;
+      opacity: 0.36;
+      background-image:
+        linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+      background-size: 52px 52px;
+      mask-image: linear-gradient(to bottom, black, transparent 82%);
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; }
+    ::selection { color: #04150f; background: var(--mint); }
+
+    .spotlight {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 560px;
+      height: 560px;
+      z-index: -1;
+      border-radius: 50%;
+      pointer-events: none;
+      background: radial-gradient(circle, rgba(81, 242, 182, 0.075), transparent 67%);
+      transform: translate(calc(var(--x, 50vw) - 50%), calc(var(--y, 20vh) - 50%));
+    }
+
+    .wrap { width: min(calc(100% - 40px), var(--max)); margin-inline: auto; }
+    .nav-shell {
+      position: sticky;
+      top: 14px;
+      z-index: 30;
+      padding-top: 14px;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 62px;
+      padding: 9px 10px 9px 18px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: rgba(8, 11, 18, 0.72);
+      box-shadow: 0 12px 42px rgba(0,0,0,.22);
+      backdrop-filter: blur(22px) saturate(150%);
+    }
+
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 760; letter-spacing: -0.03em; }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 35px;
+      height: 35px;
+      border-radius: 11px;
+      color: #071510;
+      background: linear-gradient(145deg, #a8ffe0, var(--mint));
+      box-shadow: 0 0 30px rgba(81, 242, 182, .2);
+    }
+    .brand-mark svg { width: 20px; height: 20px; }
+    .release { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .03em; }
+    .nav-links { display: flex; align-items: center; gap: 28px; color: #c2c8d4; font-size: 14px; }
+    .nav-links a:hover { color: white; }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 46px;
+      padding: 0 18px;
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      color: #f9fbff;
+      background: rgba(255,255,255,.055);
+      cursor: pointer;
+      transition: transform .2s ease, border-color .2s ease, background .2s ease;
+    }
+    .button:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.32); background: rgba(255,255,255,.09); }
+    .button.primary { color: #06140f; border-color: var(--mint); background: var(--mint); font-weight: 760; box-shadow: 0 12px 36px rgba(81,242,182,.16); }
+    .button.primary:hover { background: #78f8c8; }
+    .button.small { min-height: 42px; padding-inline: 15px; border-radius: 12px; font-size: 13px; }
+
+    .hero {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1.02fr) minmax(420px, .98fr);
+      align-items: center;
+      gap: 54px;
+      min-height: 780px;
+      padding: 92px 0 74px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 24px;
+      padding: 8px 12px;
+      border: 1px solid rgba(81,242,182,.22);
+      border-radius: 999px;
+      color: #c8fce8;
+      background: rgba(81,242,182,.07);
+      font-size: 12px;
+      font-weight: 720;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 0 rgba(81,242,182,.5); animation: pulse 2.2s infinite; }
+    @keyframes pulse { 60% { box-shadow: 0 0 0 9px rgba(81,242,182,0); } }
+
+    h1 {
+      max-width: 700px;
+      margin: 0;
+      font-size: clamp(56px, 6.3vw, 94px);
+      font-weight: 820;
+      line-height: .96;
+      letter-spacing: -.065em;
+    }
+    .gradient-text { color: transparent; background: linear-gradient(100deg, #fff 2%, #a8b7ff 50%, #75f8c8 100%); background-clip: text; -webkit-background-clip: text; }
+    .hero-copy { max-width: 600px; margin: 28px 0 0; color: #b0b8c8; font-size: clamp(17px, 1.5vw, 20px); line-height: 1.75; }
+    .hero-copy strong { color: white; font-weight: 680; }
+    .platform-note { display: flex; align-items: flex-start; gap: 10px; max-width: 610px; margin-top: 22px; padding: 12px 14px; border: 1px solid rgba(255,198,109,.22); border-radius: 13px; color: #d2c5ae; background: rgba(255,198,109,.055); font-size: 12px; line-height: 1.55; }
+    .platform-note strong { color: var(--amber); white-space: nowrap; }
+    .hero-actions { display: flex; align-items: center; gap: 12px; margin-top: 34px; flex-wrap: wrap; }
+    .hero-proof { display: flex; align-items: center; gap: 18px; margin-top: 36px; color: var(--muted); font-size: 12px; }
+    .proof-avatars { display: flex; }
+    .proof-avatar { display: grid; place-items: center; width: 32px; height: 32px; margin-left: -7px; border: 2px solid var(--page); border-radius: 50%; background: #242a37; font-size: 13px; }
+    .proof-avatar:first-child { margin-left: 0; }
+    .proof-line { width: 1px; height: 24px; background: var(--line); }
+
+    .stage { position: relative; min-height: 520px; perspective: 1200px; }
+    .stage::before {
+      content: "";
+      position: absolute;
+      inset: 8% -8% 0;
+      z-index: -1;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(126,94,255,.22), rgba(81,242,182,.075) 43%, transparent 69%);
+      filter: blur(28px);
+    }
+    .console {
+      position: absolute;
+      inset: 22px 0 auto;
+      overflow: hidden;
+      min-height: 475px;
+      border: 1px solid rgba(255,255,255,.14);
+      border-radius: 25px;
+      background: linear-gradient(155deg, rgba(25,31,47,.96), rgba(10,14,23,.94));
+      box-shadow: 0 50px 110px rgba(0,0,0,.5), inset 0 1px rgba(255,255,255,.06);
+      transform: rotateY(-6deg) rotateX(2deg);
+      transform-origin: 50% 50%;
+    }
+    .console-top { display: flex; align-items: center; justify-content: space-between; height: 58px; padding: 0 18px; border-bottom: 1px solid var(--line); }
+    .traffic { display: flex; gap: 7px; }
+    .traffic i { width: 8px; height: 8px; border-radius: 50%; background: #3a4150; }
+    .traffic i:first-child { background: var(--danger); } .traffic i:nth-child(2) { background: var(--amber); } .traffic i:last-child { background: var(--mint); }
+    .online { display: flex; align-items: center; gap: 7px; color: #bdf7e1; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .console-body { display: grid; grid-template-columns: 155px 1fr; min-height: 417px; }
+    .side { padding: 16px 12px; border-right: 1px solid var(--line); }
+    .side-label { margin: 10px 9px 13px; color: #667187; font-size: 9px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    .person { display: flex; align-items: center; gap: 9px; width: 100%; margin-bottom: 4px; padding: 10px; border: 0; border-radius: 11px; color: #8993a5; background: transparent; text-align: left; cursor: pointer; }
+    .person.active { color: white; background: rgba(255,255,255,.075); }
+    .avatar { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; border-radius: 9px; color: #10151e; background: #a6b6ff; font-size: 11px; font-weight: 800; }
+    .person:nth-of-type(3) .avatar { background: #ffd180; } .person:nth-of-type(4) .avatar { background: #8cebc7; }
+    .person span:last-child { overflow: hidden; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .chat { position: relative; display: flex; flex-direction: column; padding: 18px 18px 14px; }
+    .chat-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 15px; color: #dce2ee; font-size: 12px; font-weight: 700; }
+    .context-pill { padding: 5px 8px; border: 1px solid rgba(81,242,182,.16); border-radius: 999px; color: #9ceccf; background: rgba(81,242,182,.05); font-size: 8px; letter-spacing: .05em; }
+    .messages { display: flex; flex: 1; flex-direction: column; gap: 10px; justify-content: flex-end; }
+    .message { max-width: 82%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 15px 15px 15px 5px; color: #cbd2df; background: rgba(255,255,255,.05); font-size: 11px; line-height: 1.5; }
+    .message.me { align-self: flex-end; border-color: rgba(81,242,182,.15); border-radius: 15px 15px 5px 15px; color: #092219; background: var(--mint); font-weight: 650; }
+    .draft { margin-top: 16px; padding: 11px; border: 1px solid var(--line); border-radius: 14px; background: #0a0e17; }
+    .draft-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; color: #788397; font-size: 8px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    .draft-ready { color: var(--mint); }
+    .composer { display: flex; align-items: center; gap: 8px; color: #dce2ec; font-size: 10px; }
+    .composer span { flex: 1; }
+    .send { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 9px; color: #071510; background: var(--mint); font-weight: 900; }
+    .float-card { position: absolute; z-index: 4; padding: 13px 15px; border: 1px solid var(--line-strong); border-radius: 15px; background: rgba(15,20,31,.86); box-shadow: var(--shadow); backdrop-filter: blur(16px); }
+    .float-card.voice { right: -25px; top: 3px; animation: float 5s ease-in-out infinite; }
+    .float-card.guard { left: -23px; bottom: 3px; animation: float 5.6s .8s ease-in-out infinite; }
+    @keyframes float { 50% { transform: translateY(-10px); } }
+    .float-title { color: white; font-size: 11px; font-weight: 720; }
+    .float-meta { margin-top: 4px; color: var(--muted); font-size: 9px; }
+    .wave { display: inline-flex; align-items: center; gap: 2px; height: 15px; margin-right: 8px; vertical-align: middle; }
+    .wave i { width: 2px; border-radius: 2px; background: var(--violet); animation: wave 1s ease-in-out infinite alternate; }
+    .wave i:nth-child(1), .wave i:nth-child(5) { height: 5px; } .wave i:nth-child(2), .wave i:nth-child(4) { height: 11px; animation-delay: -.3s; } .wave i:nth-child(3) { height: 15px; animation-delay: -.6s; }
+    @keyframes wave { to { height: 4px; opacity: .55; } }
+
+    .ticker { overflow: hidden; border-block: 1px solid var(--line); background: rgba(255,255,255,.018); }
+    .ticker-track { display: flex; width: max-content; animation: ticker 28s linear infinite; }
+    .ticker-group { display: flex; align-items: center; gap: 44px; padding: 18px 22px; color: #8993a6; font-size: 12px; font-weight: 680; letter-spacing: .05em; text-transform: uppercase; }
+    .ticker-group span::before { content: "✦"; margin-right: 44px; color: var(--mint); }
+    @keyframes ticker { to { transform: translateX(-50%); } }
+
+    section { padding: 112px 0; }
+    .section-kicker { color: var(--mint); font-size: 12px; font-weight: 780; letter-spacing: .12em; text-transform: uppercase; }
+    h2 { max-width: 780px; margin: 16px 0 20px; font-size: clamp(38px, 5vw, 66px); line-height: 1.05; letter-spacing: -.055em; }
+    .section-lead { max-width: 660px; margin: 0; color: var(--muted); font-size: 17px; line-height: 1.75; }
+
+    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; margin-top: 52px; }
+    .card { position: relative; overflow: hidden; min-height: 310px; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(145deg, rgba(255,255,255,.055), rgba(255,255,255,.018)); box-shadow: inset 0 1px rgba(255,255,255,.025); }
+    .card::after { content: ""; position: absolute; width: 300px; height: 300px; right: -150px; bottom: -180px; border-radius: 50%; background: var(--glow, rgba(81,242,182,.12)); filter: blur(28px); }
+    .card.large { grid-column: span 7; } .card.medium { grid-column: span 5; } .card.third { grid-column: span 4; min-height: 290px; }
+    .card-icon { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 13px; color: var(--mint); background: rgba(255,255,255,.04); font-size: 19px; }
+    .card h3 { margin: 24px 0 10px; font-size: 24px; letter-spacing: -.035em; }
+    .card p { max-width: 520px; margin: 0; color: var(--muted); line-height: 1.7; }
+    .context-stack { position: absolute; right: 25px; bottom: 23px; width: min(48%, 290px); }
+    .context-row { position: relative; margin-top: -7px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 13px; background: #131824; box-shadow: 0 10px 26px rgba(0,0,0,.23); font-size: 10px; }
+    .context-row:nth-child(2) { transform: translateX(-20px); } .context-row:nth-child(3) { transform: translateX(-8px); border-color: rgba(81,242,182,.25); }
+    .role { display: block; margin-bottom: 5px; color: var(--mint); font-size: 8px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .voice-orbit { position: absolute; right: 35px; bottom: 30px; display: grid; place-items: center; width: 130px; height: 130px; border: 1px solid rgba(155,124,255,.24); border-radius: 50%; }
+    .voice-orbit::before, .voice-orbit::after { content: ""; position: absolute; border: 1px solid rgba(155,124,255,.12); border-radius: 50%; inset: -18px; } .voice-orbit::after { inset: 16px; background: rgba(155,124,255,.1); }
+    .voice-orbit strong { z-index: 1; font-size: 29px; }
+    .mini-switches { display: grid; gap: 9px; margin-top: 28px; }
+    .mini-switch { display: flex; align-items: center; justify-content: space-between; max-width: 235px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; color: #aeb6c5; font-size: 10px; }
+    .toggle { width: 26px; height: 15px; padding: 2px; border-radius: 10px; background: rgba(81,242,182,.28); }
+    .toggle::after { content: ""; display: block; width: 11px; height: 11px; margin-left: 11px; border-radius: 50%; background: var(--mint); }
+
+    .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 58px; counter-reset: flow; }
+    .flow-item { position: relative; min-height: 235px; padding: 24px; border-top: 1px solid var(--line-strong); background: linear-gradient(180deg, rgba(255,255,255,.035), transparent); }
+    .flow-item::before { counter-increment: flow; content: "0" counter(flow); display: block; margin-bottom: 50px; color: var(--muted-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .flow-item:not(:last-child)::after { content: "→"; position: absolute; right: -12px; top: 25px; z-index: 2; color: var(--mint); }
+    .flow-item h3 { margin: 0 0 9px; font-size: 18px; }
+    .flow-item p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+
+    .persona-shell { display: grid; grid-template-columns: .86fr 1.14fr; gap: 18px; margin-top: 52px; }
+    .persona-panel { min-height: 430px; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+    .persona-panel h3 { margin: 0 0 8px; font-size: 21px; }
+    .persona-panel > p { margin: 0 0 25px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .tone-list { display: grid; gap: 10px; }
+    .tone { display: flex; align-items: center; gap: 13px; width: 100%; padding: 13px; border: 1px solid var(--line); border-radius: 14px; color: #9ea8b9; background: rgba(255,255,255,.025); text-align: left; cursor: pointer; transition: .2s ease; }
+    .tone:hover, .tone.active { color: white; border-color: rgba(81,242,182,.3); background: rgba(81,242,182,.065); }
+    .tone.active .avatar { box-shadow: 0 0 0 3px rgba(81,242,182,.13); }
+    .tone-copy { display: grid; gap: 3px; }
+    .tone-copy strong { font-size: 13px; } .tone-copy small { color: var(--muted-2); font-size: 10px; }
+    .demo-chat { position: relative; display: flex; flex-direction: column; justify-content: center; min-height: 430px; padding: 44px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: radial-gradient(circle at 80% 10%, rgba(155,124,255,.13), transparent 38%), #0d111b; }
+    .demo-chat::before { content: attr(data-label); position: absolute; top: 24px; left: 27px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+    .demo-bubble { max-width: 80%; margin: 6px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 18px 18px 18px 5px; color: #cad1dd; background: rgba(255,255,255,.045); font-size: 14px; line-height: 1.55; }
+    .demo-bubble.answer { align-self: flex-end; border: 0; border-radius: 18px 18px 5px 18px; color: #082219; background: var(--mint); font-weight: 650; box-shadow: 0 16px 44px rgba(81,242,182,.12); }
+    .typing { display: inline-flex; gap: 4px; align-self: flex-end; margin: 8px 8px 0 0; }
+    .typing i { width: 4px; height: 4px; border-radius: 50%; background: var(--mint); animation: typing 1s infinite alternate; }
+    .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+    @keyframes typing { to { opacity: .25; transform: translateY(-3px); } }
+
+    .safety { position: relative; overflow: hidden; }
+    .safety-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 72px; }
+    .shield-wrap { position: relative; display: grid; place-items: center; min-height: 520px; }
+    .shield-wrap::before { content: ""; position: absolute; width: 370px; height: 370px; border: 1px solid rgba(81,242,182,.1); border-radius: 50%; box-shadow: 0 0 0 55px rgba(81,242,182,.025), 0 0 0 110px rgba(81,242,182,.012); }
+    .shield { position: relative; display: grid; place-items: center; width: 230px; height: 265px; clip-path: polygon(50% 0, 92% 18%, 86% 70%, 50% 100%, 14% 70%, 8% 18%); color: var(--mint); background: linear-gradient(155deg, rgba(81,242,182,.24), rgba(81,242,182,.035)); filter: drop-shadow(0 30px 55px rgba(44,231,161,.13)); }
+    .shield::before { content: ""; position: absolute; inset: 2px; clip-path: inherit; background: #0b1117; }
+    .shield-content { position: relative; z-index: 1; text-align: center; }
+    .shield-content strong { display: block; font-size: 61px; line-height: 1; letter-spacing: -.06em; }
+    .shield-content span { display: block; margin-top: 10px; color: #b4c4c0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+    .guard-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 32px; }
+    .guard-item { display: flex; align-items: center; gap: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: #b5bdca; font-size: 12px; background: rgba(255,255,255,.025); }
+    .check { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #06140f; background: var(--mint); font-size: 10px; font-weight: 900; }
+
+    .terminal-shell { margin-top: 52px; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: #070a10; box-shadow: var(--shadow); }
+    .terminal-top { display: flex; align-items: center; justify-content: space-between; height: 54px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+    .terminal-code { overflow-x: auto; margin: 0; padding: 28px; color: #d7deea; font: 13px/1.9 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; }
+    .terminal-code .prompt { color: var(--mint); } .terminal-code .comment { color: #646f80; }
+    .copy { min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; color: #b9c2d0; background: rgba(255,255,255,.04); cursor: pointer; }
+    .copy:hover { color: white; border-color: var(--line-strong); }
+
+    .final-cta { padding-top: 40px; }
+    .cta-box { position: relative; overflow: hidden; padding: 82px 30px; border: 1px solid var(--line); border-radius: 34px; background: radial-gradient(circle at 50% 120%, rgba(81,242,182,.2), transparent 45%), radial-gradient(circle at 90% -10%, rgba(155,124,255,.23), transparent 36%), #101521; text-align: center; }
+    .cta-box::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px); background-size: 36px 36px; mask-image: radial-gradient(circle, black, transparent 75%); }
+    .cta-content { position: relative; }
+    .cta-box h2 { margin-inline: auto; }
+    .cta-box p { max-width: 570px; margin: 0 auto 28px; color: var(--muted); line-height: 1.7; }
+    .cta-actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+
+    footer { display: flex; align-items: center; justify-content: space-between; padding: 34px 0 48px; color: var(--muted-2); font-size: 12px; }
+    footer strong { color: #c8ced9; }
+
+    .js .reveal { transform: translateY(22px); transition: transform .75s ease; }
+    .js .reveal.visible { transform: none; }
+
+    @media (max-width: 980px) {
+      .nav-links a:not(.button) { display: none; }
+      .hero { grid-template-columns: 1fr; min-height: auto; padding-top: 100px; }
+      .hero-copy { max-width: 680px; }
+      .stage { width: min(100%, 650px); margin: 15px auto 0; }
+      .console { transform: none; }
+      .card.large, .card.medium { grid-column: span 12; }
+      .card.third { grid-column: span 6; }
+      .flow { grid-template-columns: repeat(2, 1fr); }
+      .flow-item:nth-child(2)::after { display: none; }
+      .persona-shell, .safety-grid { grid-template-columns: 1fr; }
+      .shield-wrap { order: 2; min-height: 430px; }
+    }
+
+    @media (max-width: 640px) {
+      .wrap { width: min(calc(100% - 24px), var(--max)); }
+      .nav-shell { top: 8px; padding-top: 8px; }
+      nav { min-height: 56px; padding-left: 13px; }
+      .release { display: none; }
+      .nav-links { gap: 0; }
+      .nav-links .button { min-height: 38px; padding-inline: 12px; }
+      .hero { gap: 42px; padding: 82px 0 54px; }
+      h1 { font-size: clamp(49px, 16vw, 70px); }
+      .hero-copy { font-size: 16px; }
+      .hero-proof { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .proof-line { display: none; }
+      .stage { min-height: 465px; }
+      .console { inset-inline: -8px; min-height: 430px; }
+      .console-body { grid-template-columns: 1fr; min-height: 372px; }
+      .side { display: none; }
+      .float-card.voice { right: -5px; } .float-card.guard { left: -5px; }
+      .ticker-group { gap: 28px; } .ticker-group span::before { margin-right: 28px; }
+      section { padding: 80px 0; }
+      h2 { font-size: 41px; }
+      .card { min-height: 310px; padding: 23px; }
+      .card.third { grid-column: span 12; }
+      .context-stack { position: relative; right: auto; bottom: auto; width: 96%; margin: 35px 0 0 15px; }
+      .voice-orbit { opacity: .7; }
+      .flow { grid-template-columns: 1fr; }
+      .flow-item { min-height: 190px; }
+      .flow-item::before { margin-bottom: 32px; }
+      .flow-item:not(:last-child)::after { display: block; top: auto; right: 20px; bottom: -12px; transform: rotate(90deg); }
+      .persona-panel, .demo-chat { min-height: 380px; padding: 22px; }
+      .demo-bubble { max-width: 93%; }
+      .shield-wrap { min-height: 390px; transform: scale(.86); }
+      .guard-list { grid-template-columns: 1fr; }
+      .terminal-code { padding: 21px; font-size: 11px; }
+      .cta-box { padding: 64px 20px; }
+      footer { align-items: flex-start; flex-direction: column; gap: 12px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+      .js .reveal { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="spotlight" aria-hidden="true"></div>
+
+  <div class="nav-shell wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="#top" aria-label="AutoReply 首页">
+        <span class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 6.5A3.5 3.5 0 0 1 8.5 3h7A3.5 3.5 0 0 1 19 6.5v5a3.5 3.5 0 0 1-3.5 3.5H11l-4.5 4v-4.4A3.5 3.5 0 0 1 5 11.5v-5Z" stroke="currentColor" stroke-width="2"/><path d="m9 9 2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span>AutoReply</span>
+        <span class="release">0.0.1</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">能力</a>
+        <a href="#safety">安全</a>
+        <a href="#quickstart">启动</a>
+        <a class="button small" href="../README.md">查看文档 <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </div>
+
+  <main id="top">
+    <div class="wrap hero">
+      <div class="hero-content reveal">
+        <div class="eyebrow"><span class="pulse"></span> Release 0.0.1 · macOS local-first</div>
+        <h1>你的语气，<br><span class="gradient-text">不必每次重写。</span></h1>
+        <p class="hero-copy">AutoReply 是运行在 Mac 上的微信回复工作台。它读懂文字与语音，记住真实的聊天上下文，为每个人切换不同语气——<strong>然后在该停下的时候，稳稳停下。</strong></p>
+        <div class="platform-note"><strong>仅支持 macOS</strong><span>依赖 AppleScript、Accessibility、Vision、Speech 与 PyObjC；Windows、Linux 等其他系统尚未适配。</span></div>
+        <div class="hero-actions">
+          <a class="button primary" href="#quickstart">开始使用 <span aria-hidden="true">→</span></a>
+          <a class="button" href="#features"><span aria-hidden="true">◉</span> 看它如何工作</a>
+        </div>
+        <div class="hero-proof">
+          <div class="proof-avatars" aria-hidden="true"><span class="proof-avatar">友</span><span class="proof-avatar">家</span><span class="proof-avatar">同</span></div>
+          <span>一个工作台，记住每一种关系</span>
+          <span class="proof-line"></span>
+          <span>自动发送默认关闭</span>
+        </div>
+      </div>
+
+      <div class="stage reveal" aria-label="AutoReply 工作台界面演示">
+        <div class="float-card voice"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><span class="float-title">语音已转写</span><div class="float-meta">macOS Speech · 本机识别</div></div>
+        <div class="console">
+          <div class="console-top"><div class="traffic"><i></i><i></i><i></i></div><div class="online"><span class="pulse"></span> Watcher online</div></div>
+          <div class="console-body">
+            <aside class="side">
+              <div class="side-label">Contacts</div>
+              <button class="person active" type="button"><span class="avatar">A</span><span>阿哲</span></button>
+              <button class="person" type="button"><span class="avatar">M</span><span>妈妈</span></button>
+              <button class="person" type="button"><span class="avatar">L</span><span>李老师</span></button>
+            </aside>
+            <div class="chat">
+              <div class="chat-head"><span>阿哲</span><span class="context-pill">12 条上下文已载入</span></div>
+              <div class="messages">
+                <div class="message">今晚还去跑步吗？我可能晚十分钟。</div>
+                <div class="message me">去啊，不急。老地方见。</div>
+                <div class="message">好，那我到了喊你。</div>
+              </div>
+              <div class="draft">
+                <div class="draft-label"><span>Reply draft</span><span class="draft-ready">● 8 checks passed</span></div>
+                <div class="composer"><span>行，我先慢慢热身，你到了叫我。</span><span class="send">↑</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="float-card guard"><div class="float-title">✓ 发送路径已验证</div><div class="float-meta">对象 · 时效 · 长度 · 频率</div></div>
+      </div>
+    </div>
+
+    <div class="ticker" aria-label="产品能力">
+      <div class="ticker-track">
+        <div class="ticker-group"><span>Native history</span><span>Voice transcript</span><span>Contact persona</span><span>Real context</span><span>Guarded sending</span><span>Local console</span></div>
+        <div class="ticker-group" aria-hidden="true"><span>Native history</span><span>Voice transcript</span><span>Contact persona</span><span>Real context</span><span>Guarded sending</span><span>Local console</span></div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="section-kicker reveal">Built around real conversations</div>
+        <h2 class="reveal">不是替你乱说，<br>是替你把话接住。</h2>
+        <p class="section-lead reveal">消息发现、上下文、人物设定、模型生成和受保护发送串成一条完整链路。你可以只拿建议，也可以逐步交出更多执行权。</p>
+
+        <div class="bento">
+          <article class="card large reveal">
+            <div class="card-icon">⌁</div><h3>真的记得前文</h3><p>双向聊天时间线、模型草稿和你的实际回复都会进入本地历史。下一条回复看到的是连续对话，不是一张失忆的截图。</p>
+            <div class="context-stack" aria-hidden="true"><div class="context-row"><span class="role">user</span>这周六还有空吗？</div><div class="context-row"><span class="role">assistant · actual</span>下午可以，上午已经有安排啦。</div><div class="context-row"><span class="role">user · now</span>那三点见？</div></div>
+          </article>
+          <article class="card medium reveal" style="--glow:rgba(155,124,255,.19)">
+            <div class="card-icon" style="color:var(--violet)">≋</div><h3>语音，也能接住</h3><p>优先使用微信已有转写；需要时解码近期语音，再交给 macOS Speech 本机识别。听不清，就不盲回。</p>
+            <div class="voice-orbit" aria-hidden="true"><strong>◖</strong></div>
+          </article>
+          <article class="card third reveal"><div class="card-icon">◎</div><h3>两种后台消息源</h3><p>可读微信原生历史提供完整双向时间线；macOS 通知源则用于轻量触发与预览。</p></article>
+          <article class="card third reveal" style="--glow:rgba(88,166,255,.16)"><div class="card-icon" style="color:var(--blue)">◇</div><h3>任何兼容模型</h3><p>接入实现 Chat Completions 接口的服务。模型由你选，超时、重试、温度和上下文由你控。</p></article>
+          <article class="card third reveal" style="--glow:rgba(255,198,109,.14)"><div class="card-icon" style="color:var(--amber)">⚙</div><h3>本地控制台</h3><p>启停 watcher、编辑联系人、查看日志、检查 LLM 请求，不必在十几个配置文件之间来回跳。</p><div class="mini-switches" aria-hidden="true"><div class="mini-switch"><span>Watcher</span><span class="toggle"></span></div><div class="mini-switch"><span>Voice</span><span class="toggle"></span></div></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="section-kicker reveal">One message, one deliberate path</div>
+        <h2 class="reveal">从收到消息，到自然回出。</h2>
+        <div class="flow">
+          <article class="flow-item reveal"><h3>发现</h3><p>只把新到达的消息带入流程，启动时的旧消息只作为基线。</p></article>
+          <article class="flow-item reveal"><h3>理解</h3><p>合并短时间内的连续消息，载入真实双向上下文与语音转写。</p></article>
+          <article class="flow-item reveal"><h3>代入</h3><p>匹配联系人白名单，注入专属关系、语气和明确回复边界。</p></article>
+          <article class="flow-item reveal"><h3>交付</h3><p>打印建议、写入草稿，或在所有保护条件通过后自动发送。</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="section-kicker reveal">A different voice for every relationship</div>
+        <h2 class="reveal">对不同的人，<br>本来就不该一样说话。</h2>
+        <p class="section-lead reveal">点选联系人，看看同一个问题如何切换表达。每个人都可以拥有独立别名、发送目标、语气和权限。</p>
+        <div class="persona-shell">
+          <div class="persona-panel reveal">
+            <h3>联系人语气库</h3><p>演示数据仅用于本页交互，不会离开浏览器。</p>
+            <div class="tone-list">
+              <button class="tone active" type="button" data-name="阿哲 · 好友" data-answer="有啊，怎么，临时起意了？" data-color="#a6b6ff"><span class="avatar">友</span><span class="tone-copy"><strong>阿哲</strong><small>自然 · 熟悉 · 会开玩笑</small></span></button>
+              <button class="tone" type="button" data-name="妈妈 · 家人" data-answer="有空的，你想去哪儿？我来安排。" data-color="#ffd180"><span class="avatar">家</span><span class="tone-copy"><strong>妈妈</strong><small>亲近 · 耐心 · 不敷衍</small></span></button>
+              <button class="tone" type="button" data-name="李老师 · 工作" data-answer="周六下午可以。您定好时间后告诉我就行。" data-color="#8cebc7"><span class="avatar">同</span><span class="tone-copy"><strong>李老师</strong><small>清晰 · 克制 · 有礼貌</small></span></button>
+            </div>
+          </div>
+          <div class="demo-chat reveal" data-label="阿哲 · 好友" aria-live="polite">
+            <div class="demo-bubble">这周六有空吗？</div>
+            <div class="demo-bubble answer" id="personaAnswer">有啊，怎么，临时起意了？</div>
+            <div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="safety" id="safety">
+      <div class="wrap safety-grid">
+        <div class="shield-wrap reveal" aria-label="八项发送保护">
+          <div class="shield"><div class="shield-content"><strong>8</strong><span>send guards</span></div></div>
+        </div>
+        <div>
+          <div class="section-kicker reveal">Automation with boundaries</div>
+          <h2 class="reveal">自动，不等于失控。</h2>
+          <p class="section-lead reveal">AutoReply 把发送权拆成多个必须同时成立的条件。任何一项不确定，动作都会停在输入之前。</p>
+          <div class="guard-list reveal">
+            <div class="guard-item"><span class="check">✓</span>全局发送开关</div>
+            <div class="guard-item"><span class="check">✓</span>联系人白名单</div>
+            <div class="guard-item"><span class="check">✓</span>新消息时效</div>
+            <div class="guard-item"><span class="check">✓</span>回复长度上限</div>
+            <div class="guard-item"><span class="check">✓</span>最小发送间隔</div>
+            <div class="guard-item"><span class="check">✓</span>每小时频率限制</div>
+            <div class="guard-item"><span class="check">✓</span>事件指纹去重</div>
+            <div class="guard-item"><span class="check">✓</span>发送后原文验证</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <div class="wrap">
+        <div class="section-kicker reveal">Three minutes to the console</div>
+        <h2 class="reveal">从本地开始。</h2>
+        <p class="section-lead reveal">准备 Python 3.11+、桌面版微信和一个兼容 Chat Completions 的模型服务。先在草稿模式验证，再决定是否开启自动发送。</p>
+        <div class="terminal-shell reveal">
+          <div class="terminal-top"><span>auto_reply — zsh</span><button class="copy" type="button" id="copyCommand">复制命令</button></div>
+          <pre class="terminal-code" id="commandBlock"><span class="comment"># 创建环境并安装依赖</span>
+<span class="prompt">$</span> python3 -m venv .venv
+<span class="prompt">$</span> .venv/bin/python -m pip install -r requirements.txt
+
+<span class="comment"># 创建你的私有配置</span>
+<span class="prompt">$</span> cp .env.example .env
+<span class="prompt">$</span> cp contacts.example.toml contacts.toml
+
+<span class="comment"># 打开本地控制台</span>
+<span class="prompt">$</span> .venv/bin/python scripts/web_console.py
+<span class="comment">→ http://127.0.0.1:8765</span></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="final-cta">
+      <div class="wrap cta-box reveal">
+        <div class="cta-content">
+          <div class="section-kicker">AutoReply 0.0.1</div>
+          <h2>让回复更快，<br>让表达还是你。</h2>
+          <p>本地运行、人物级语气、真实上下文、层层保护。你决定自动化走到哪一步。</p>
+          <div class="cta-actions"><a class="button primary" href="#quickstart">现在启动 <span>→</span></a><a class="button" href="../CHANGELOG.md">查看发布说明</a></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap"><span><strong>AutoReply</strong> · WeChat reply copilot for macOS</span><span>Release 0.0.1 · Apache-2.0 · 2026</span></footer>
+
+  <script>
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduceMotion) {
+      window.addEventListener("pointermove", (event) => {
+        document.documentElement.style.setProperty("--x", `${event.clientX}px`);
+        document.documentElement.style.setProperty("--y", `${event.clientY}px`);
+      }, { passive: true });
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("visible");
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+    document.querySelectorAll(".reveal").forEach((element) => observer.observe(element));
+
+    document.querySelectorAll(".tone").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll(".tone").forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        const chat = document.querySelector(".demo-chat");
+        const answer = document.querySelector("#personaAnswer");
+        chat.dataset.label = button.dataset.name;
+        answer.animate([{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 260 });
+        answer.textContent = button.dataset.answer;
+        answer.style.background = button.dataset.color;
+      });
+    });
+
+    document.querySelector("#copyCommand").addEventListener("click", async (event) => {
+      const command = `python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+cp contacts.example.toml contacts.toml
+.venv/bin/python scripts/web_console.py`;
+      try {
+        await navigator.clipboard.writeText(command);
+        event.currentTarget.textContent = "已复制 ✓";
+        window.setTimeout(() => { event.currentTarget.textContent = "复制命令"; }, 1800);
+      } catch {
+        event.currentTarget.textContent = "请手动复制";
+      }
+    });
+  </script>
+</body>
+</html>

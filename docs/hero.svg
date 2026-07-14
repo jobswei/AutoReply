@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="520" viewBox="0 0 1440 520" role="img" aria-labelledby="title desc">
+  <title id="title">AutoReply 0.0.1</title>
+  <desc id="desc">让微信替你记住语气，也记住分寸</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#090d18"/>
+      <stop offset="0.55" stop-color="#10172a"/>
+      <stop offset="1" stop-color="#071612"/>
+    </linearGradient>
+    <radialGradient id="violet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#8f6bff" stop-opacity="0.78"/>
+      <stop offset="1" stop-color="#8f6bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mint" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#42efb0" stop-opacity="0.68"/>
+      <stop offset="1" stop-color="#42efb0" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse">
+      <path d="M 42 0 L 0 0 0 42" fill="none" stroke="#ffffff" stroke-opacity="0.055" stroke-width="1"/>
+    </pattern>
+    <filter id="blur"><feGaussianBlur stdDeviation="48"/></filter>
+    <filter id="glow"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.58" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#91f8d0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1440" height="520" rx="28" fill="url(#bg)"/>
+  <rect width="1440" height="520" rx="28" fill="url(#grid)"/>
+  <ellipse cx="1110" cy="90" rx="430" ry="300" fill="url(#violet)" filter="url(#blur)"/>
+  <ellipse cx="1160" cy="430" rx="360" ry="250" fill="url(#mint)" filter="url(#blur)"/>
+  <path d="M1135 60C1260 86 1340 184 1328 283c-13 115-142 189-271 144-111-38-166-150-102-244 36-53 100-93 180-123Z" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <g transform="translate(90 75)">
+    <rect width="178" height="38" rx="19" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.15"/>
+    <circle cx="21" cy="19" r="5" fill="#47efb2" filter="url(#glow)"/>
+    <text x="37" y="25" fill="#d8e4e2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" font-size="15" font-weight="650" letter-spacing="1.2">RELEASE 0.0.1</text>
+    <text x="0" y="122" fill="url(#word)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" font-size="82" font-weight="760" letter-spacing="-3">AutoReply</text>
+    <text x="2" y="180" fill="#c8cfdb" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif" font-size="27" font-weight="500">让微信替你记住语气，也记住分寸。</text>
+    <g transform="translate(2 235)" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif" font-size="16">
+      <rect width="142" height="42" rx="12" fill="#44eeb0"/>
+      <text x="21" y="27" fill="#071612" font-weight="700">本地优先运行</text>
+      <rect x="154" width="142" height="42" rx="12" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.13"/>
+      <text x="175" y="27" fill="#ecf0f5" font-weight="650">联系人级人格</text>
+      <rect x="308" width="142" height="42" rx="12" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.13"/>
+      <text x="329" y="27" fill="#ecf0f5" font-weight="650">受保护发送</text>
+    </g>
+  </g>
+  <g transform="translate(1020 135) rotate(5)">
+    <rect width="292" height="220" rx="26" fill="#0c1220" fill-opacity="0.82" stroke="#ffffff" stroke-opacity="0.22"/>
+    <circle cx="34" cy="35" r="7" fill="#47efb2"/>
+    <text x="52" y="41" fill="#eaf3f1" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" font-size="15" font-weight="650">Watcher online</text>
+    <rect x="23" y="69" width="194" height="48" rx="15" fill="#ffffff" fill-opacity="0.075"/>
+    <text x="39" y="91" fill="#91a0b4" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" font-size="11">好友 · 刚刚</text>
+    <text x="39" y="108" fill="#eff4f7" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" font-size="14">今晚还去跑步吗？</text>
+    <rect x="74" y="130" width="195" height="62" rx="15" fill="#44eeb0"/>
+    <text x="91" y="154" fill="#071612" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" font-size="14" font-weight="650">去啊，老地方见。</text>
+    <text x="91" y="177" fill="#176345" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" font-size="11">已通过 8 项发送检查</text>
+  </g>
+</svg>
