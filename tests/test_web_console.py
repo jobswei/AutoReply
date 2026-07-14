@@ -20,6 +20,7 @@ from app.web_console import (
     make_handler,
     replan_contact_reply,
     save_contacts_payload,
+    update_contact_settings,
     update_env_file,
 )
 
@@ -92,6 +93,7 @@ class WebConsoleWatcherManagerTests(unittest.TestCase):
             contacts_path = root / "contacts.toml"
             manager = Mock()
             manager.restart_if_running.return_value = True
+            manager.status.return_value = {"running": True, "pid": 1234}
             handler = make_handler(
                 manager,
                 env_path,
@@ -126,6 +128,10 @@ class WebConsoleWatcherManagerTests(unittest.TestCase):
                         "/api/settings/contacts",
                         contacts_payload,
                     )
+                    detail_response = post(
+                        "/api/contacts/%E5%B0%8F%E6%9D%8E/settings",
+                        {"reply_enabled": False},
+                    )
             finally:
                 server.shutdown()
                 server.server_close()
@@ -135,9 +141,13 @@ class WebConsoleWatcherManagerTests(unittest.TestCase):
 
         self.assertTrue(env_response["watcher_restarted"])
         self.assertTrue(contacts_response["watcher_restarted"])
-        self.assertEqual(manager.restart_if_running.call_count, 2)
+        self.assertTrue(detail_response["watcher_restarted"])
+        self.assertEqual(manager.restart_if_running.call_count, 3)
         load_dotenv.assert_called_once_with(env_path, override=True)
-        self.assertTrue(loaded_contacts["contacts"][0]["auto_send"])
+        self.assertFalse(loaded_contacts["contacts"][0]["reply_enabled"])
+        self.assertFalse(loaded_contacts["contacts"][0]["auto_send"])
+        self.assertFalse(detail_response["contact"]["reply_enabled"])
+        self.assertFalse(detail_response["contact"]["auto_send"])
 
 
 class WebConsoleContactNavigationTests(unittest.TestCase):
@@ -160,6 +170,16 @@ class WebConsoleContactNavigationTests(unittest.TestCase):
             "window.location.assign(`/contacts/${encodeURIComponent(contactName)}`)",
             INDEX_HTML,
         )
+
+    def test_contact_detail_can_edit_and_autosave_contact_settings(self) -> None:
+        self.assertIn('id="detailReplyEnabled"', INDEX_HTML)
+        self.assertIn('id="detailAutoSend"', INDEX_HTML)
+        self.assertIn('id="detailSystemPrompt"', INDEX_HTML)
+        self.assertIn('id="saveContactConfigBtn"', INDEX_HTML)
+        self.assertIn("saveContactDetailToggle", INDEX_HTML)
+        self.assertIn("saveContactDetailSettings", INDEX_HTML)
+        self.assertIn("saveContactListToggle", INDEX_HTML)
+        self.assertIn("/settings`,", INDEX_HTML)
 
 
 class WebConsoleReplyHistoryTests(unittest.TestCase):
@@ -358,6 +378,88 @@ class WebConsoleEnvTests(unittest.TestCase):
 
 
 class WebConsoleContactTests(unittest.TestCase):
+    def test_disabling_reply_also_disables_auto_send(self) -> None:
+        payload = {
+            "default": {"system_prompt": "普通语气"},
+            "contacts": [
+                {
+                    "name": "小李",
+                    "aliases": ["wxid_alice"],
+                    "send_name": "小李",
+                    "reply_enabled": True,
+                    "auto_send": True,
+                    "system_prompt": "朋友语气",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contacts.toml"
+            save_contacts_payload(path, payload)
+
+            saved = update_contact_settings(
+                path,
+                "小李",
+                {"reply_enabled": False},
+            )
+            profiles = ContactProfiles.from_file(path)
+
+        self.assertFalse(saved["reply_enabled"])
+        self.assertFalse(saved["auto_send"])
+        self.assertFalse(profiles.resolve("小李").reply_enabled)
+        self.assertFalse(profiles.resolve("小李").auto_send)
+
+    def test_enabling_auto_send_also_enables_reply(self) -> None:
+        payload = {
+            "default": {"system_prompt": "普通语气"},
+            "contacts": [
+                {
+                    "name": "小李",
+                    "aliases": ["wxid_alice"],
+                    "send_name": "小李",
+                    "reply_enabled": False,
+                    "auto_send": False,
+                    "system_prompt": "朋友语气",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contacts.toml"
+            save_contacts_payload(path, payload)
+
+            saved = update_contact_settings(
+                path,
+                "小李",
+                {"auto_send": True},
+            )
+
+        self.assertTrue(saved["reply_enabled"])
+        self.assertTrue(saved["auto_send"])
+
+    def test_contact_toggle_update_requires_json_boolean(self) -> None:
+        payload = {
+            "default": {"system_prompt": "普通语气"},
+            "contacts": [
+                {
+                    "name": "小李",
+                    "aliases": [],
+                    "send_name": "小李",
+                    "reply_enabled": True,
+                    "auto_send": True,
+                    "system_prompt": "朋友语气",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contacts.toml"
+            save_contacts_payload(path, payload)
+
+            with self.assertRaisesRegex(ValueError, "must be a boolean"):
+                update_contact_settings(
+                    path,
+                    "小李",
+                    {"reply_enabled": "false"},
+                )
+
     def test_saves_contacts_toml_and_creates_backup_on_second_save(self) -> None:
         first_payload = {
             "default": {"system_prompt": "普通语气"},

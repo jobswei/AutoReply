@@ -461,6 +461,70 @@ def save_contacts_payload(path: Path, payload: dict[str, Any]) -> None:
             temp_path.unlink()
 
 
+def update_contact_settings(
+    path: Path,
+    contact_name: str,
+    updates: dict[str, Any],
+) -> dict[str, Any]:
+    if not isinstance(updates, dict):
+        raise ValueError("Contact settings must be an object.")
+    allowed_fields = {
+        "aliases",
+        "send_name",
+        "reply_enabled",
+        "auto_send",
+        "system_prompt",
+    }
+    unsupported = set(updates) - allowed_fields
+    if unsupported:
+        raise ValueError(f"Unsupported contact setting: {sorted(unsupported)[0]}")
+    if not updates:
+        raise ValueError("At least one contact setting is required.")
+
+    contacts_payload = load_contacts_payload(path)
+    contact = next(
+        (
+            item
+            for item in contacts_payload.get("contacts", [])
+            if isinstance(item, dict) and item.get("name") == contact_name
+        ),
+        None,
+    )
+    if contact is None:
+        raise ValueError(f"Unknown contact: {contact_name}")
+
+    normalized: dict[str, Any] = {}
+    for field, value in updates.items():
+        if field in {"reply_enabled", "auto_send"}:
+            if not isinstance(value, bool):
+                raise ValueError(f"{field} must be a boolean.")
+            normalized[field] = value
+        elif field == "aliases":
+            if not isinstance(value, list) or not all(
+                isinstance(alias, str) for alias in value
+            ):
+                raise ValueError("aliases must be an array of strings.")
+            normalized[field] = value
+        else:
+            if not isinstance(value, str):
+                raise ValueError(f"{field} must be a string.")
+            normalized[field] = value
+
+    contact.update(normalized)
+    if normalized.get("reply_enabled") is False:
+        contact["auto_send"] = False
+    if normalized.get("auto_send") is True:
+        contact["reply_enabled"] = True
+
+    save_contacts_payload(path, contacts_payload)
+    saved_payload = load_contacts_payload(path)
+    return next(
+        item
+        for item in saved_payload["contacts"]
+        if item.get("name") == contact_name
+    )
+
+
 def render_contacts_toml(payload: dict[str, Any]) -> str:
     default_data = payload.get("default", {})
     if not isinstance(default_data, dict):
@@ -1059,6 +1123,31 @@ def make_handler(
                     response["watcher_restarted"] = watcher_restarted
                     self._send_json(response)
                     return
+                if parsed.path.startswith("/api/contacts/") and parsed.path.endswith(
+                    "/settings"
+                ):
+                    contact_name = unquote(
+                        parsed.path.removeprefix("/api/contacts/").removesuffix(
+                            "/settings"
+                        )
+                    )
+                    saved_contact = update_contact_settings(
+                        contacts_path,
+                        contact_name,
+                        payload,
+                    )
+                    watcher_restarted = manager.restart_if_running()
+                    self._send_json(
+                        {
+                            "contact": saved_contact,
+                            "detail": load_contact_detail(
+                                contacts_path, history_path, contact_name
+                            ),
+                            "watcher": manager.status(),
+                            "watcher_restarted": watcher_restarted,
+                        }
+                    )
+                    return
                 if parsed.path.startswith("/api/messages/") and parsed.path.endswith("/actual-reply"):
                     message_id_text = parsed.path.removeprefix("/api/messages/").removesuffix("/actual-reply")
                     actual_reply = payload.get("actual_reply", "")
@@ -1441,7 +1530,7 @@ INDEX_HTML = r"""<!doctype html>
     }
     .contact-page {
       display: grid;
-      grid-template-rows: auto auto minmax(0, 1fr);
+      grid-template-rows: auto auto auto minmax(0, 1fr);
       height: calc(100vh - 112px);
       min-height: 0;
       overflow: hidden;
@@ -1476,6 +1565,46 @@ INDEX_HTML = r"""<!doctype html>
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .contact-config {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      background: #fffdf8;
+    }
+    .contact-config-summary {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+    .contact-config-name {
+      min-width: 120px;
+    }
+    .contact-config-switches {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .contact-config-summary > .button {
+      margin-left: auto;
+      flex: 0 0 auto;
+    }
+    .contact-config-fields {
+      display: grid;
+      grid-template-columns: minmax(180px, 0.4fr) minmax(260px, 0.6fr);
+      gap: 10px 12px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+    .contact-config-fields[hidden] { display: none; }
+    .contact-config-fields .prompt-field { grid-column: 1 / -1; }
+    .contact-config-fields textarea { min-height: 68px; }
+    .contact-config-actions {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: flex-end;
     }
     .contact-detail-grid {
       display: grid;
@@ -1798,6 +1927,12 @@ INDEX_HTML = r"""<!doctype html>
       .contact-toolbar { align-items: stretch; flex-wrap: wrap; }
       .contact-picker { flex: 1; grid-template-columns: 1fr; }
       .contact-toolbar-meta { display: none; }
+      .contact-config-summary { align-items: flex-start; flex-wrap: wrap; }
+      .contact-config-name { width: 100%; }
+      .contact-config-summary > .button { margin-left: 0; }
+      .contact-config-fields { grid-template-columns: 1fr; }
+      .contact-config-fields .prompt-field,
+      .contact-config-actions { grid-column: 1; }
     }
   </style>
 </head>
@@ -1859,6 +1994,8 @@ INDEX_HTML = r"""<!doctype html>
       detailRendered: false,
       detailContactName: null,
       detailSignature: null,
+      contactConfigExpanded: false,
+      contactConfigDraft: null,
       autoSyncAttemptedContacts: new Set(),
       autoSyncInFlightContactName: null,
       logInitialized: false,
@@ -2006,7 +2143,14 @@ INDEX_HTML = r"""<!doctype html>
         interaction.error
       ]);
       return JSON.stringify({
-        contact: detail.contact?.name || state.activeContactName || "",
+        contact: {
+          name: detail.contact?.name || state.activeContactName || "",
+          aliases: detail.contact?.aliases || [],
+          send_name: detail.contact?.send_name || "",
+          reply_enabled: Boolean(detail.contact?.reply_enabled),
+          auto_send: Boolean(detail.contact?.auto_send),
+          system_prompt: detail.contact?.system_prompt || ""
+        },
         database_path: detail.database_path || "",
         source_available: Boolean(source?.available),
         source_reason: source?.reason || "",
@@ -2135,6 +2279,9 @@ INDEX_HTML = r"""<!doctype html>
         return;
       }
       const contact = detail.contact || {};
+      const contactConfig = state.contactConfigDraft?.name === selectedName
+        ? { ...contact, ...state.contactConfigDraft }
+        : contact;
       const messages = detail.messages || [];
       const interactions = detail.interactions || [];
       const source = state.data?.wechat_history || {};
@@ -2145,6 +2292,44 @@ INDEX_HTML = r"""<!doctype html>
         : "实际回复自动获取：不可用 · 当前只能读取通知中心里的对方新消息；微信聊天库不可直接读取，所以你手动在微信里发出的回复不会自动记录。";
       root.innerHTML = `
         ${toolbar(detail.database_path)}
+        <section class="contact-config">
+          <div class="contact-config-summary">
+            <div class="contact-config-name">
+              <div class="panel-title">${escapeHtml(contact.name || selectedName)}</div>
+              <div class="muted">人物配置</div>
+            </div>
+            <div class="contact-config-switches">
+              <label class="check" title="关闭后不再为此联系人调用 LLM">
+                <input id="detailReplyEnabled" data-detail-toggle="reply_enabled" type="checkbox" ${contact.reply_enabled ? "checked" : ""}>
+                启用自动回复
+              </label>
+              <label class="check" title="允许把生成的回复自动发送到微信">
+                <input id="detailAutoSend" data-detail-toggle="auto_send" type="checkbox" ${contact.auto_send ? "checked" : ""}>
+                自动发送到微信
+              </label>
+            </div>
+            <button class="button" id="editContactConfigBtn" aria-expanded="${state.contactConfigExpanded ? "true" : "false"}">
+              <span>✎</span><span>${state.contactConfigExpanded ? "收起配置" : "编辑配置"}</span>
+            </button>
+          </div>
+          <div class="contact-config-fields" id="contactConfigFields" ${state.contactConfigExpanded ? "" : "hidden"}>
+            <div class="field">
+              <label for="detailSendName">发送名称</label>
+              <input id="detailSendName" type="text" value="${escapeHtml(contactConfig.send_name || "")}">
+            </div>
+            <div class="field">
+              <label for="detailAliases">别名 / chat_id</label>
+              <textarea id="detailAliases">${escapeHtml((contactConfig.aliases || []).join("\n"))}</textarea>
+            </div>
+            <div class="field prompt-field">
+              <label for="detailSystemPrompt">System Prompt</label>
+              <textarea id="detailSystemPrompt">${escapeHtml(contactConfig.system_prompt || "")}</textarea>
+            </div>
+            <div class="contact-config-actions">
+              <button class="button primary" id="saveContactConfigBtn"><span>✓</span><span>保存人物配置</span></button>
+            </div>
+          </div>
+        </section>
         <div class="source-status ${source.available ? "ok" : "bad"}">
           微信历史源：${source.available ? "可读" : "不可直接读取"} · ${escapeHtml(source.reason || "")}
           <br>
@@ -2176,6 +2361,7 @@ INDEX_HTML = r"""<!doctype html>
         </div>
       `;
       bindContactSwitcher();
+      bindContactSettings();
       $("#syncWechatBtn")?.addEventListener("click", () => syncWechatHistory());
       $("#replanBtn")?.addEventListener("click", () => replanReply());
       renderContactMessages(messages, source);
@@ -2188,6 +2374,106 @@ INDEX_HTML = r"""<!doctype html>
         if (!contactName || contactName === state.activeContactName) return;
         window.location.assign(`/contacts/${encodeURIComponent(contactName)}`);
       });
+    }
+
+    function bindContactSettings() {
+      $("#editContactConfigBtn")?.addEventListener("click", event => {
+        state.contactConfigExpanded = !state.contactConfigExpanded;
+        const fields = $("#contactConfigFields");
+        if (fields) fields.hidden = !state.contactConfigExpanded;
+        event.currentTarget.setAttribute("aria-expanded", String(state.contactConfigExpanded));
+        const label = $("span:last-child", event.currentTarget);
+        if (label) label.textContent = state.contactConfigExpanded ? "收起配置" : "编辑配置";
+      });
+      $$('[data-detail-toggle]').forEach(input => {
+        input.addEventListener("change", () => saveContactDetailToggle(input));
+      });
+      $$("#detailSendName, #detailAliases, #detailSystemPrompt").forEach(input => {
+        input.addEventListener("input", captureContactConfigDraft);
+      });
+      $("#saveContactConfigBtn")?.addEventListener("click", saveContactDetailSettings);
+    }
+
+    function captureContactConfigDraft() {
+      state.contactConfigDraft = {
+        name: state.activeContactName,
+        send_name: $("#detailSendName").value,
+        aliases: $("#detailAliases").value.split(/\n|,/).map(value => value.trim()).filter(Boolean),
+        system_prompt: $("#detailSystemPrompt").value
+      };
+    }
+
+    async function saveContactDetailToggle(input) {
+      const replyInput = $("#detailReplyEnabled");
+      const autoSendInput = $("#detailAutoSend");
+      const updates = { [input.dataset.detailToggle]: input.checked };
+      if (input.dataset.detailToggle === "reply_enabled" && !input.checked) {
+        autoSendInput.checked = false;
+        updates.auto_send = false;
+      }
+      if (input.dataset.detailToggle === "auto_send" && input.checked) {
+        replyInput.checked = true;
+        updates.reply_enabled = true;
+      }
+      await persistContactSettings(updates, { restoreOnError: true });
+    }
+
+    async function saveContactDetailSettings() {
+      const button = $("#saveContactConfigBtn");
+      if (button) button.disabled = true;
+      const updates = {
+        send_name: $("#detailSendName").value,
+        aliases: $("#detailAliases").value.split(/\n|,/).map(value => value.trim()).filter(Boolean),
+        system_prompt: $("#detailSystemPrompt").value,
+        reply_enabled: $("#detailReplyEnabled").checked,
+        auto_send: $("#detailAutoSend").checked
+      };
+      try {
+        await persistContactSettings(updates, {
+          restoreOnError: true,
+          clearDraftOnSuccess: true
+        });
+      } finally {
+        const currentButton = $("#saveContactConfigBtn");
+        if (currentButton) currentButton.disabled = false;
+      }
+    }
+
+    async function persistContactSettings(updates, options = {}) {
+      const contactName = state.activeContactName;
+      if (!contactName) return;
+      $$('[data-detail-toggle]').forEach(input => { input.disabled = true; });
+      try {
+        const result = await api(`/api/contacts/${encodeURIComponent(contactName)}/settings`, {
+          method: "POST",
+          body: JSON.stringify(updates)
+        });
+        if (state.activeContactName === contactName) {
+          if (options.clearDraftOnSuccess) state.contactConfigDraft = null;
+          state.contactDetail = result.detail;
+          state.data.watcher = result.watcher;
+          replaceContactInState(result.contact);
+          state.detailRendered = false;
+          render();
+        }
+        showToast(result.watcher_restarted
+          ? "人物配置已保存，watcher 已重启生效"
+          : "人物配置已保存");
+      } catch (error) {
+        if (options.restoreOnError && state.activeContactName === contactName) {
+          state.detailRendered = false;
+          render();
+        }
+        showToast(error.message, true);
+      } finally {
+        $$('[data-detail-toggle]').forEach(input => { input.disabled = false; });
+      }
+    }
+
+    function replaceContactInState(savedContact) {
+      const contacts = state.data?.contacts?.contacts || [];
+      const index = contacts.findIndex(contact => contact.name === savedContact?.name);
+      if (index >= 0) contacts[index] = { ...contacts[index], ...savedContact };
     }
 
     function renderContactMessages(messages, source = {}) {
@@ -2504,8 +2790,8 @@ INDEX_HTML = r"""<!doctype html>
         </div>
         <div class="muted" style="margin-top:8px">已记录 ${escapeHtml(history.messages || 0)} 条消息，${escapeHtml(history.interactions || 0)} 次 LLM 请求</div>
         <div class="switch-row">
-          <label class="check"><input type="checkbox" data-contact-field="reply_enabled" ${contact.reply_enabled ? "checked" : ""}>启用回复</label>
-          <label class="check"><input type="checkbox" data-contact-field="auto_send" ${contact.auto_send ? "checked" : ""}>允许自动发送</label>
+          <label class="check"><input type="checkbox" data-contact-field="reply_enabled" ${contact.name ? 'data-autosave-contact="true"' : ""} ${contact.reply_enabled ? "checked" : ""}>启用自动回复</label>
+          <label class="check"><input type="checkbox" data-contact-field="auto_send" ${contact.name ? 'data-autosave-contact="true"' : ""} ${contact.auto_send ? "checked" : ""}>自动发送到微信</label>
         </div>
         <div class="field full">
           <label>别名 / chat_id</label>
@@ -2520,13 +2806,55 @@ INDEX_HTML = r"""<!doctype html>
         state.dirty.contacts = true;
         node.remove();
       });
+      if (contact.name) {
+        $$('[data-autosave-contact]', node).forEach(input => {
+          input.addEventListener("change", () => saveContactListToggle(contact.name, node, input));
+        });
+      }
       return node;
+    }
+
+    async function saveContactListToggle(contactName, node, input) {
+      const replyInput = $('[data-contact-field="reply_enabled"]', node);
+      const autoSendInput = $('[data-contact-field="auto_send"]', node);
+      const savedContact = (state.data?.contacts?.contacts || [])
+        .find(contact => contact.name === contactName);
+      const updates = { [input.dataset.contactField]: input.checked };
+      if (input.dataset.contactField === "reply_enabled" && !input.checked) {
+        autoSendInput.checked = false;
+        updates.auto_send = false;
+      }
+      if (input.dataset.contactField === "auto_send" && input.checked) {
+        replyInput.checked = true;
+        updates.reply_enabled = true;
+      }
+      replyInput.disabled = true;
+      autoSendInput.disabled = true;
+      try {
+        const result = await api(`/api/contacts/${encodeURIComponent(contactName)}/settings`, {
+          method: "POST",
+          body: JSON.stringify(updates)
+        });
+        state.data.watcher = result.watcher;
+        replaceContactInState(result.contact);
+        renderStatus(result.watcher);
+        showToast(result.watcher_restarted
+          ? "联系人开关已保存，watcher 已重启生效"
+          : "联系人开关已保存");
+      } catch (error) {
+        replyInput.checked = Boolean(savedContact?.reply_enabled);
+        autoSendInput.checked = Boolean(savedContact?.auto_send);
+        showToast(error.message, true);
+      } finally {
+        replyInput.disabled = false;
+        autoSendInput.disabled = false;
+      }
     }
 
     async function saveContacts() {
       const payload = {
         default: { system_prompt: $("#defaultPrompt").value },
-        contacts: $$(".contact-item").map(item => ({
+        contacts: $$(".contact-item", $("#contactList")).map(item => ({
           name: $('[data-contact-field="name"]', item).value,
           send_name: $('[data-contact-field="send_name"]', item).value,
           reply_enabled: $('[data-contact-field="reply_enabled"]', item).checked,
@@ -2550,8 +2878,12 @@ INDEX_HTML = r"""<!doctype html>
     function bindDirty(root, name) {
       if (root.dataset.dirtyBound === name) return;
       root.dataset.dirtyBound = name;
-      root.addEventListener("input", () => { state.dirty[name] = true; });
-      root.addEventListener("change", () => { state.dirty[name] = true; });
+      root.addEventListener("input", event => {
+        if (!event.target.dataset.autosaveContact) state.dirty[name] = true;
+      });
+      root.addEventListener("change", event => {
+        if (!event.target.dataset.autosaveContact) state.dirty[name] = true;
+      });
     }
 
     async function startWatcher() {
