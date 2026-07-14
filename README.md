@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/hero.svg" alt="AutoReply — 让微信替你记住语气，也记住分寸" width="100%">
+  <img src="docs/hero.png" alt="AutoReply — 让微信替你记住语气，也记住分寸" width="100%">
 </p>
 
 <p align="center">
